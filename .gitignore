@@ -1,3 +1,8 @@
 flameshot.ini
 ssh/*
 __pycache__/
+# ~/.config/vlc links to vlc/: only the settings file and the README are versioned.
+# vlc-qt-interface.conf holds recent files and the last opened path.
+vlc/*
+!vlc/vlcrc
+!vlc/README.md

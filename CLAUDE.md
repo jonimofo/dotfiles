@@ -14,7 +14,7 @@ This is a personal dotfiles repository for a Linux workstation (Debian-based). I
 - **Terminal**: `terminator_config`, `.tmux.conf`, `guake/`
 - **Desktop/GNOME**: `gnome/` (dconf backups), `autostart/`, `.xbindkeysrc`
 - **Cinnamon**: `cinnamon/` (extensions and applets, symlinked into `~/.local/share/cinnamon/extensions/` and `~/.local/share/cinnamon/applets/`; see `cinnamon/README.md`; Dracula theme setup in `cinnamon/THEME.md`; Thunderbird and Firefox stylesheet (Firefox address bar colours, window buttons) in `cinnamon/theme/` (`install.sh <profile-dir>...`); keyboard shortcuts in `cinnamon/cinnamon_keybindings.dconf`)
-- **App configs**: `espanso/` (text expansion), `rofi/` (launcher), `flameshot.ini`
+- **App configs**: `espanso/` (text expansion), `rofi/` (launcher), `flameshot.ini`, `vlc/` (settings and shortcuts; `~/.config/vlc` links to the folder, see `vlc/README.md`)
 - **SSH**: `ssh/config`
 - **Scripts**: `scripts/`
 - **System files**: `system/` (root-owned helpers installed by hand, each with its own README; e.g. `system/battery-charge-limit/` for the Quick Settings Charge tile)

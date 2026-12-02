@@ -39,8 +39,21 @@ playlist shown as a tree, track change notification always shown, no privacy pro
 Close VLC first: it rewrites its settings when it exits.
 
 ```bash
-mv ~/.config/vlc ~/.config/vlc.$(date +%Y%m%d-%H%M%S).bak   # skip on a machine without VLC settings
-ln -s ~/Repos/dotfiles/vlc ~/.config/vlc
+if [ ! -L ~/.config/vlc ]; then
+    if [ -e ~/.config/vlc ]; then
+        mv ~/.config/vlc ~/.config/vlc.$(date +%Y%m%d-%H%M%S).bak
+    fi
+    ln -s ~/Repos/dotfiles/vlc ~/.config/vlc
+fi
+```
+
+Safe to run twice: it does nothing when `~/.config/vlc` is already a link. The old folder is
+kept as `~/.config/vlc.<timestamp>.bak`, with its `vlc-qt-interface.conf` (recent files,
+last opened path, toolbars). To keep those, copy that file into this folder before starting
+VLC:
+
+```bash
+cp ~/.config/vlc.<timestamp>.bak/vlc-qt-interface.conf ~/Repos/dotfiles/vlc/
 ```
 
 Check: `readlink ~/.config/vlc` prints the path of this folder, and in VLC the `Right` key
@@ -51,9 +64,13 @@ jumps 3 seconds.
 Close VLC, then:
 
 ```bash
+ls -d ~/.config/vlc.*.bak                         # find the backup's timestamp
 rm ~/.config/vlc                                  # removes the link only
 mv ~/.config/vlc.<timestamp>.bak ~/.config/vlc    # or let VLC recreate a default folder
 ```
+
+The restored folder holds the settings as they were before the install. Settings changed
+while the link was in place stay in this repo's `vlcrc`: copy it over to keep them.
 
 ## Limits
 

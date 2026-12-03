@@ -201,3 +201,27 @@ Outside Scale nothing changes.
 2. Left click on a tray icon in Scale: the app's window or menu opens.
 3. Ctrl+right click: the applet's context menu above Scale.
 4. Outside Scale the tray behaves as before.
+
+## Follow-up, 2026-12-03: a tray right click keeping Scale open (not done)
+
+Asked: the app's menu shows above Scale and Scale stays. Studied, left out; round three's
+behaviour stays.
+
+- Stacking would work: `main.js` reparents `global.top_window_group` (override-redirect
+  windows, app menus) onto the stage above `Main.uiGroup`.
+- The grab is the blocker. The app's menu takes an X pointer and keyboard grab, refused
+  while Scale holds `global.begin_modal`. Scale would have to call `global.end_modal` and
+  set `StageInputMode.NORMAL` itself, leaving `Main.modalCount` and the modal stack at 1,
+  then `begin_modal` again once the menu is gone.
+- While released, Scale stays drawn with no grab: keys go to the focused window hidden
+  under Scale and clicks off the panel go to the windows under it (the overview's group
+  is not chrome, so not in the stage's input region). That lasts until the menu takes its
+  grab, and for a whole timeout when the app shows no menu (no menu on right click, a
+  window instead, D-Bus failure).
+- The menu's end can be read (`layout.js` `_windowsRestacked`: a `POPUP_MENU`,
+  `DROPDOWN_MENU` or `COMBO` window in `global.top_window_group`), but `begin_modal` can
+  fail right after, while the app still holds its grab, and Scale closing meanwhile runs
+  `popModal`, a second `end_modal` on a grab already ended. Neither muffin's sources nor
+  its GIR are on the machine to check either case.
+- A failed regrab leaves Scale shown without its grab on the live desktop, worse than
+  Scale closing first.

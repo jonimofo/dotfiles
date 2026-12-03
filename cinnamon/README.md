@@ -222,15 +222,14 @@ Then give Super back to the Menu (see above).
   among Scale's windows. No wait on a still-open window was added: it would be a guess.
 - Close skips the windows Scale does not show (skip-taskbar windows, an app's dialogs
   attached to a window) and the ones muffin says cannot be closed.
-- A top panel set to autohide or intellihide is not copied: Scale shows the clock band
-  instead, since Cinnamon may hide that panel and the copy would be an empty band.
-- The panel's place is read when Scale opens: a panel moved or resized while it is open
-  keeps the old place until the next opening. The copy shows the panel as it was drawn, a
-  hover highlight included if the pointer was on an applet when Scale opened. Only the clock
-  and Quick Settings open their menu from it; the other applets, the applets' right click
-  menus and the clock band take no click.
-- From Scale, a click on the other applet while a menu is open switches menus in one
-  click; on the real panel Cinnamon needs two (the first only closes the open menu).
+- A top panel set to autohide or intellihide is not kept: Scale shows the clock band
+  instead, since Cinnamon may hide that panel and the top of Scale would be an empty band.
+  The clock band takes no click.
+- The panel's height is read when Scale opens: a panel moved or resized while it is open
+  keeps the old space until the next opening.
+- A tray icon's right click closes Scale before the app's menu shows: the app draws its
+  own menu, which cannot take its grab while Scale holds its own. Keeping Scale open
+  would mean releasing Scale's grab while it stays drawn, and was left out (see the plan).
 
 ## How it is built
 

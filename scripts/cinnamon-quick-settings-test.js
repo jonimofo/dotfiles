@@ -3057,8 +3057,8 @@ function testWifiConnectChoice() {
     client.get_permission_result = () => NM.ClientPermissionResult.NO;
     client.activate_connection_async = connection => calls.push(`activate ${connection}`);
     client.add_and_activate_connection_async = connection => calls.push(`add ${connection.get_id()} ${connection.get_setting_wireless_security() ? 'secured' : 'open'}`);
-    spawned.length = 0;
-    const wifi = new Wifi.WifiState(() => {}, (cancellable, onReady) => onReady(client, null));
+    const windows = [];
+    const wifi = new Wifi.WifiState(() => {}, (cancellable, onReady) => onReady(client, null), argv => windows.push(argv));
     wifi.connect({ ssid: 'Saved', active: false, accessPoint: fakeAccessPoint({ saved: ['profile'] }) });
     wifi.connect({ ssid: 'Corp', active: false, accessPoint: enterprise });
     wifi.connect({ ssid: 'Home', active: false, accessPoint: psk });
@@ -3066,8 +3066,8 @@ function testWifiConnectChoice() {
     wifi.connect({ ssid: 'Here', active: true, accessPoint: psk });
     check(`wifi connect: saved profile reused, new network added like the stock applet (${calls})`,
         `${calls}` === 'activate profile,add Auto Home secured,add Auto Cafe open');
-    check(`wifi connect: 802.1x goes to the stock wizard (${spawned.map(a => a.join(' '))})`,
-        spawned.length === 1 && spawned[0].join(' ') === 'cinnamon-settings network connect-8021x-wifi /device/1 /ap/1');
+    check(`wifi connect: 802.1x goes to the stock wizard, through the applet's window opener (${windows.map(a => a.join(' '))})`,
+        windows.length === 1 && windows[0].join(' ') === 'cinnamon-settings network connect-8021x-wifi /device/1 /ap/1');
     wifi.destroy();
 }
 
@@ -3343,6 +3343,42 @@ async function main() {
     testPowerProfiles();
     await testSubprocess();
     testBluetoothCalls();
+    testLeaveOverview();
+}
+
+// The menu's entries that open a window go through _openSettings(): the settings pages,
+// the 802.1x wizard, the screenshot tool, System Settings.
+const WINDOW_OPENING_METHODS = ['_openSettings'];
+
+// A fake overview: hide() counted, and visible drops as Cinnamon's does.
+function fakeOverview(visible) {
+    const overview = { visible, hideCalls: 0 };
+    overview.hide = () => {
+        overview.hideCalls++;
+        overview.visible = false;
+    };
+    return overview;
+}
+
+// Owner's choice "Comme GNOME": an entry that opens a window from Scale closes Scale too;
+// outside Scale nothing changes.
+function testLeaveOverview() {
+    const { leaveOverview } = load('./overviewExit');
+    const scale = fakeOverview(true);
+    leaveOverview(scale);
+    check('overview: a window opened from Scale closes Scale', scale.hideCalls === 1 && !scale.visible);
+    const desktop = fakeOverview(false);
+    leaveOverview(desktop);
+    check('overview: outside Scale nothing is hidden', desktop.hideCalls === 0);
+    const source = readText(`${appletDir}/applet.js`);
+    for (const method of WINDOW_OPENING_METHODS) {
+        const body = source.slice(source.indexOf(`    ${method}(`), source.indexOf('\n    }\n', source.indexOf(`    ${method}(`)));
+        check(`overview: ${method}() opens a window and leaves Scale`, body.includes('OverviewExit.leaveOverview(Main.overview)'));
+        // Audit L2: an animated close lets the screenshot tool capture the fading menu.
+        check(`overview: ${method}() closes the menu without its fade, before leaving Scale`,
+            body.includes('this.menu.close(false);') &&
+            body.indexOf('this.menu.close(false);') < body.indexOf('OverviewExit.leaveOverview(Main.overview)'));
+    }
 }
 
 // No test may hang: a stuck promise fails the run instead.

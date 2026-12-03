@@ -2,7 +2,6 @@ const Gio = imports.gi.Gio;
 const GLib = imports.gi.GLib;
 const GObject = imports.gi.GObject;
 const NM = imports.gi.NM;
-const Util = imports.misc.util;
 const Constants = require('./constants');
 const WifiNetworks = require('./wifiNetworks');
 const AsyncHelpers = require('./asyncHelpers');
@@ -68,10 +67,11 @@ function automaticConnection(client, accessPoint, ssid) {
 // Wireless on or off and the visible networks, through NetworkManager. @onChange runs once
 // the client is ready and on every change, made here or anywhere else.
 // @requestClient(cancellable, onReady): the applet's shared client (SharedNmClient.request),
-// or a fake in the tests.
+// or a fake in the tests. @openWindow(argv): starts the stock 802.1x wizard, a new window.
 class WifiState {
-    constructor(onChange, requestClient) {
+    constructor(onChange, requestClient, openWindow) {
         this._onChange = onChange;
+        this._openWindow = openWindow;
         this._client = null;
         this._device = null;
         this._clientSignalIds = [];
@@ -160,7 +160,7 @@ class WifiState {
             return;
         }
         if (isEnterprise(accessPoint)) {
-            Util.spawn([...Constants.SETTINGS_COMMANDS.enterpriseWifi, this._device.get_path(), accessPoint.get_path()]);
+            this._openWindow([...Constants.SETTINGS_COMMANDS.enterpriseWifi, this._device.get_path(), accessPoint.get_path()]);
             return;
         }
         const connection = automaticConnection(this._client, accessPoint, network.ssid);

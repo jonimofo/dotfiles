@@ -148,6 +148,7 @@ copy) at the audit round. Everything else is the stock code.
 | `applet.js` | `_onSettingsChanged` | resolves the second zone, applies the appearance settings |
 | `applet.js` | `_updateClockAndDate` | panel text, clocks, header date, tooltip and event count from the pure formatters; the redundant first `reactive` line removed |
 | `applet.js` | `_has_calendars_changed` | updates the event count |
+| `applet.js` | `launched-calendar` handler, `_onLaunchSettings` | close Scale too (`overviewExit.js`, new `_onCalendarLaunched`), from [`2026-12-03-cinnamon-scale-panel-clicks.md`](2026-12-03-cinnamon-scale-panel-clicks.md) |
 | `applet.js` | `_initContextMenu` | on opening, caps the events column from the monitor's height; forces a refresh of the events at most once per 15 s (`_forcedFetchDue`, performance round) |
 | `applet.js` | new methods | `_updateSecondZone`, `_inVerticalPanel`, `_timeFormat`, `_secondTime`, `_panelText`, `_applyAppearance`, `_buildClock`, `_updateClocks`, `_updateHeaderCount`, `_onDisplayChanged`, `_onSecondZoneChanged`, `_onZoneIdChanged` |
 | `calendar.js` | imports | `Gettext_gtk30` removed; the applet's modules required |

@@ -42,6 +42,7 @@ const ChargeModel = require('./chargeModel');
 const ChargeGate = require('./chargeGate');
 const MediaControls = require('./mediaControls');
 const MediaWindows = require('./mediaWindows');
+const OverviewExit = require('./overviewExit');
 
 class QuickSettingsApplet extends Applet.Applet {
     constructor(metadata, orientation, panelHeight, instanceId) {
@@ -155,7 +156,8 @@ class QuickSettingsApplet extends Applet.Applet {
 
     _setUpWifi() {
         const tile = this._content.tiles.wifi;
-        this._wifi = new WifiState.WifiState(() => this._syncWifi(), this._requestNmClient);
+        this._wifi = new WifiState.WifiState(() => this._syncWifi(), this._requestNmClient,
+            argv => this._openSettings(argv));
         tile.setOnToggle(() => this._wifi.toggle());
         this._registerList('wifi', tile, () => this._tileAnchor('wifi'),
             () => ListSpecs.wifiSpec(this._wifi.networks, {
@@ -271,9 +273,12 @@ class QuickSettingsApplet extends Applet.Applet {
             VpnModel.panelName(country, active ? active.id : null));
     }
 
+    // A settings page or wizard: a new window. The menu closes without its fade, so the
+    // screenshot tool never captures it.
     _openSettings(argv) {
-        this.menu.close();
+        this.menu.close(false);
         Util.spawn(argv);
+        OverviewExit.leaveOverview(Main.overview);
     }
 
     _setUpPowerProfile() {
@@ -449,8 +454,8 @@ class QuickSettingsApplet extends Applet.Applet {
             this._panelIcons.setBattery(battery);
             this._chargeGate.onBattery(battery);
         });
-        header.setOnButton('screenshot', () => this._closeThen(() => Util.spawn(Constants.SCREENSHOT_COMMAND)));
-        header.setOnButton('settings', () => this._closeThen(() => Util.spawn(Constants.SYSTEM_SETTINGS_COMMAND)));
+        header.setOnButton('screenshot', () => this._openSettings(Constants.SCREENSHOT_COMMAND));
+        header.setOnButton('settings', () => this._openSettings(Constants.SYSTEM_SETTINGS_COMMAND));
         header.setOnButton('lock', () => this._closeThen(() => this._lockScreen()));
         header.setOnButton('power', () => this._closeThen(() => this._session().ShutdownRemote()));
     }

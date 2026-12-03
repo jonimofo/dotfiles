@@ -227,7 +227,7 @@ class FakeDraggable extends FakeSignals {
 // Only Clutter.Actor makes this kind: the search's click blockers.
 class FakeClutterActor extends FakeActor {}
 
-// Clutter.Clone: the overview's copy of the top panel, or of the panel clock in the band.
+// Clutter.Clone: the overview's copy of the panel clock in the band.
 class FakeClone extends FakeActor {}
 
 class FakeEntry extends FakeActor {
@@ -274,8 +274,10 @@ class FakePopupMenu extends FakeSignals {
         item.connect('activate', () => this.close(true));
     }
 
+    // PopupMenu.open() and close() keep global.menuStack, Cinnamon's list of open menus.
     open() {
         this.isOpen = true;
+        global.menuStack.push(this);
         this.emit('open-state-changed', true);
     }
 
@@ -283,7 +285,17 @@ class FakePopupMenu extends FakeSignals {
         if (!this.isOpen)
             return;
         this.isOpen = false;
+        global.menuStack.splice(global.menuStack.indexOf(this), 1);
         this.emit('open-state-changed', false);
+    }
+
+    // PopupMenu.getPanel(): the first parent of the source actor named 'panel'.
+    getPanel() {
+        for (let actor = this.sourceActor; actor; actor = actor.parent) {
+            if (actor.name === 'panel')
+                return actor;
+        }
+        return null;
     }
 
     destroy() {
@@ -397,6 +409,7 @@ function makeImports(monitorCount, primaryIndex) {
         KEY_KP_Delete: 0xff9f,
         KEY_Return: 0xff0d,
         KEY_KP_Enter: 0xff8d,
+        KEY_space: 0x20,
         KEY_Left: 0xff51,
         KEY_Up: 0xff52,
         KEY_Right: 0xff53,
@@ -404,7 +417,10 @@ function makeImports(monitorCount, primaryIndex) {
         ModifierType: { SHIFT_MASK: 1 << 0, CONTROL_MASK: 1 << 2, MOD1_MASK: 1 << 3, MOD4_MASK: 1 << 6, SUPER_MASK: 1 << 26 },
         ActorAlign: { CENTER: 1, END: 2 },
         ScrollDirection: { UP: 0, DOWN: 1, LEFT: 2, RIGHT: 3, SMOOTH: 4 },
-        EventType: { SCROLL: 1, KEY_PRESS: 2, KEY_RELEASE: 3 },
+        EventType: { SCROLL: 1, KEY_PRESS: 2, KEY_RELEASE: 3, BUTTON_PRESS: 4, BUTTON_RELEASE: 5 },
+        // The event being handled, set by the tests that need it.
+        currentEvent: null,
+        get_current_event: () => Clutter.currentEvent,
         BinLayout: class {},
         Clone: FakeClone,
     };
@@ -558,7 +574,7 @@ function makeRequire(moduleImports, stubs = {}, dir = extensionDir) {
 }
 
 function setUp(monitorCount = 1, primaryIndex = 0) {
-    globalThis.global = { stage: new FakeSignals(), logError: () => {} };
+    globalThis.global = { stage: new FakeSignals(), logError: () => {}, menuStack: [] };
     FakePopupMenu.made = [];
     FakeTooltip.made = [];
     const env = makeImports(monitorCount, primaryIndex);
@@ -631,8 +647,11 @@ function bigViewArea(env, index) {
     return { x: monitor.x, y: monitor.y + STRIP_HEIGHT, width: monitor.width, height: monitor.height - STRIP_HEIGHT };
 }
 
+// As Overview._animateVisible: disablePanels() before 'showing'.
 function openScale(env) {
     env.Main.overview.visible = true;
+    for (const panel of env.Main.panelManager.panels)
+        panel.disable();
     env.Main.overview.emit('showing');
 }
 
@@ -881,8 +900,14 @@ function searchBarOf(env) {
     return env.Main.overview._group.children.find(actor => actor.style_class === 'scale-search-bar');
 }
 
+// As Overview._animateNotVisible, then _hideDone: enablePanels() as Scale starts to close,
+// 'hidden' once it has.
 function closeScale(env) {
+    env.Main.overview._hideInProgress = true;
+    for (const panel of env.Main.panelManager.panels)
+        panel.enable();
     env.Main.overview.visible = false;
+    env.Main.overview._hideInProgress = false;
     env.Main.overview.emit('hidden');
 }
 
@@ -891,30 +916,46 @@ const TOP_PANEL = { x: 0, y: 0, width: 1920, height: 40 };
 const BOTTOM_PANEL = { x: 0, y: 1040, width: 1920, height: 40 };
 
 // A panel of Main.panelManager, its actor at @box; @isHideable for autohide or intellihide.
+// disable() and enable() as Panel's, without the ease: _disabled, opacity and visibility.
 function fakePanel(box, monitorIndex = 0, isHideable = false) {
-    return { monitorIndex, actor: new FakeActor(box), isHideable: () => isHideable };
+    const panel = { monitorIndex, actor: new FakeActor({ ...box, name: 'panel' }), isHideable: () => isHideable,
+        _disabled: false, enableCalls: 0, disableCalls: 0 };
+    panel.disable = () => {
+        panel.disableCalls++;
+        panel._disabled = true;
+        panel.actor.opacity = 0;
+        panel.actor.hide();
+    };
+    panel.enable = () => {
+        panel.enableCalls++;
+        panel._disabled = false;
+        panel.actor.show();
+        panel.actor.opacity = 255;
+    };
+    return panel;
 }
 
-// The copy of the panel above Scale's group, if any.
-function panelCopiesOf(env) {
-    return global.overlay_group.children.filter(actor => actor instanceof env.Clutter.Clone);
+// The panel as Cinnamon leaves it outside Scale, and as Scale leaves it while open.
+function isStockShown(panel) {
+    return !panel._disabled && panel.actor.visible && panel.actor.opacity === 255;
 }
 
-// The real panel fading back in after Scale closed: @steps opacities, each notified.
-function fadePanelIn(panel, steps) {
-    for (const opacity of steps) {
-        panel.actor.opacity = opacity;
-        panel.actor.emit('notify::opacity');
-    }
+function isStockHidden(panel) {
+    return panel._disabled && !panel.actor.visible && panel.actor.opacity === 0;
 }
 
-// Which panel is copied: the one on the primary screen's top edge, despite float noise.
+// The blocker under the kept panel, in Scale's group.
+function panelSpaceOf(env) {
+    return env.Main.overview._group.children.find(actor => actor.reactive && actor.height === 40) || null;
+}
+
+// Which panel is kept in Scale: the one on the primary screen's top edge, despite float noise.
 function testPanelChoice() {
     const env = setUp();
-    const { isOnTopEdge, findTopPanel, isPanelShown, boxOf } = env.require('./topRow');
+    const { isOnTopEdge, findTopPanel, isScaleHidingPanels, boxOf } = env.require('./topRow');
     const monitor = env.monitors[0];
 
-    check('panel: a panel on the top edge is copied', isOnTopEdge(TOP_PANEL, monitor));
+    check('panel: a panel on the top edge is kept', isOnTopEdge(TOP_PANEL, monitor));
     const noisy = boxOf(new FakeActor({ x: 0.00011444091796875, y: 0.0001220703125, width: 1919.999755859375,
         height: 29.9998779296875 }));
     print(`  live panel box snapped: ${JSON.stringify(noisy)}`);
@@ -929,90 +970,138 @@ function testPanelChoice() {
     const top = { box: TOP_PANEL };
     check('panel: the top panel is chosen among the primary screen\'s panels', findTopPanel([bottom, top], monitor) === top);
     check('panel: no top panel, none chosen', findTopPanel([bottom], monitor) === null);
-    check('panel: an autohide top panel is not copied (it would turn into an empty band)',
+    check('panel: an autohide top panel is not kept (it would turn into an empty band)',
         findTopPanel([{ box: TOP_PANEL, isHideable: true }], monitor) === null);
 
-    check('panel: shown only when visible at full opacity',
-        isPanelShown({ visible: true, opacity: 255 }) && !isPanelShown({ visible: true, opacity: 254 }) &&
-        !isPanelShown({ visible: false, opacity: 255 }));
+    check('panel: Scale hides the panels while open and not closing',
+        isScaleHidingPanels({ visible: true, _hideInProgress: false }));
+    check('panel: closing Scale (enablePanels() already called) or closed Scale hides none',
+        !isScaleHidingPanels({ visible: true, _hideInProgress: true }) &&
+        !isScaleHidingPanels({ visible: false, _hideInProgress: false }));
 }
 
-// The copy of the top panel: at its pixels from the opening; after closing, kept until the
-// real panel is fully back; removed in every other exit path.
-function testPanelCopy() {
+// Follow-up 2026-12-03, "tous les blocs": the real top panel stays shown and active in
+// Scale, the other panels are hidden as stock, and every exit gives the panel back exactly
+// as Cinnamon leaves it.
+function testPanelKept() {
     const env = setUp(2, 0);
     const extension = env.loadExtension();
     extension.enable();
     const panel = fakePanel(TOP_PANEL);
     const otherScreenPanel = fakePanel({ ...TOP_PANEL, x: 1920 }, 1);
-    env.Main.panelManager.panels = [panel, otherScreenPanel];
+    const bottomPanel = fakePanel(BOTTOM_PANEL);
+    env.Main.panelManager.panels = [panel, otherScreenPanel, bottomPanel];
 
     openScale(env);
-    let [copy] = panelCopiesOf(env);
-    check('copy: one live clone of the primary screen\'s top panel', panelCopiesOf(env).length === 1 && copy.source === panel.actor);
-    check('copy: at the panel\'s place and size', copy.x === 0 && copy.y === 0 && copy.width === 1920 && copy.height === 40);
-    check('copy: above Scale\'s group, at its own full opacity',
-        global.overlay_group.children.indexOf(copy) > global.overlay_group.children.indexOf(env.Main.overview._group) &&
-        copy.opacity === 255);
-    check('copy: no clock band', clockBarsOf(env).length === 0);
-    const blocker = env.Main.overview._group.children.find(actor => actor.reactive && actor.height === 40);
-    check('copy: the copy takes no click; a blocker as high as the panel swallows them',
-        !copy.reactive && blocker && blocker.emit('button-press-event', buttonEvent(BUTTON.PRIMARY)) === true &&
-        blocker.emit('button-release-event', buttonEvent(BUTTON.PRIMARY)) === true);
-    check('copy: the search field starts under the panel', searchBarOf(env).y === 40);
-    check('copy: the primary strip follows the panel and the search',
+    check('kept: the primary screen\'s top panel is shown and opaque, enabled once right after Scale disabled it',
+        isStockShown(panel) && panel.disableCalls === 1 && panel.enableCalls === 1);
+    check('kept: the other screen\'s panel and the bottom panel stay hidden by Scale',
+        isStockHidden(otherScreenPanel) && isStockHidden(bottomPanel) && otherScreenPanel.enableCalls === 0);
+    check('kept: no copy of the panel, no clock band',
+        !global.overlay_group.children.some(actor => actor instanceof env.Clutter.Clone) && clockBarsOf(env).length === 0);
+    const space = panelSpaceOf(env);
+    check('kept: a blocker as high as the panel reserves the space and swallows the clicks that miss the panel',
+        space && space.emit('button-press-event', buttonEvent(BUTTON.PRIMARY)) === true &&
+        space.emit('button-release-event', buttonEvent(BUTTON.PRIMARY)) === true);
+    check('kept: the search field starts under the panel', searchBarOf(env).y === 40);
+    check('kept: the primary strip follows the panel and the search',
         env.strips.find(strip => strip.index === 0).topOffset === 40 + NATURAL_HEIGHTS['scale-search-bar']);
-    typeKey(env, keyEvent('f'));
-    check('copy: typing still searches', searchBarOf(env).child.get_text() === 'f');
-    typeKey(env, keyEvent(null, ESCAPE_KEY));
 
-    // Scale closes: the real panel starts its fade-in from 0.
-    panel.actor.opacity = 0;
     closeScale(env);
-    check('copy: Scale closed with the panel still fading in: the copy stays', !copy.destroyed &&
-        panelCopiesOf(env).length === 1 && blocker.destroyed);
-    check('copy: one safety timer while it waits', env.timers.size === 1 && [...env.timers.values()][0].delay === 1000);
-    fadePanelIn(panel, [120, 254]);
-    check('copy: still there while the panel is not fully opaque', !copy.destroyed);
-    fadePanelIn(panel, [255]);
-    check('copy: removed once the real panel is fully back, with its timer', copy.destroyed &&
-        panelCopiesOf(env).length === 0 && env.timers.size === 0);
-    check('copy: no opacity handler is left on the panel once the copy is gone',
-        ![...panel.actor._handlers.values()].some(handler => handler.name === 'notify::opacity'));
+    check('kept: Scale closed: the panel as stock, enabled again by Scale only, the blocker gone',
+        isStockShown(panel) && panel.disableCalls === 1 && panel.enableCalls === 2 && space.destroyed);
+    check('kept: the other panels given back by Scale', isStockShown(otherScreenPanel) && isStockShown(bottomPanel));
 
     openScale(env);
-    copy = panelCopiesOf(env)[0];
-    closeScale(env);
-    check('copy: closing with the panel already opaque removes the copy at once', copy.destroyed && env.timers.size === 0);
-
-    panel.actor.opacity = 0;
-    openScale(env);
-    copy = panelCopiesOf(env)[0];
-    closeScale(env);
-    const [timer] = [...env.timers.values()];
-    timer.callback();
-    check('copy: the safety timer removes a copy whose panel never comes back', copy.destroyed &&
-        panelCopiesOf(env).length === 0);
-
-    openScale(env);
-    const first = panelCopiesOf(env)[0];
-    closeScale(env);
-    closeScale(env);
-    check('copy: Scale closed twice keeps one waiting copy', panelCopiesOf(env).length === 1 && env.timers.size === 1);
-    openScale(env);
-    check('copy: Scale opened again during the fade-in replaces the waiting copy',
-        first.destroyed && panelCopiesOf(env).length === 1 && env.timers.size === 0);
-    closeScale(env);
     extension.disable();
-    check('copy: disable() during the fade-in removes the copy and its timer',
-        panelCopiesOf(env).length === 0 && env.timers.size === 0);
+    check('kept: disable() with Scale open hides the panel again, as Scale left it',
+        isStockHidden(panel) && panelSpaceOf(env) === null);
+    closeScale(env);
+    check('kept: then Scale closing gives it back as stock', isStockShown(panel));
 
     extension.enable();
     openScale(env);
-    copy = panelCopiesOf(env)[0];
+    env.Main.overview._hideInProgress = true;
+    panel.enable();
     extension.disable();
-    check('copy: disable() with Scale open removes the copy', copy.destroyed && panelCopiesOf(env).length === 0 &&
-        env.timers.size === 0);
+    check('kept: disable() while Scale closes (panels already given back) leaves the panel shown', isStockShown(panel));
+    env.Main.overview.visible = false;
+    env.Main.overview._hideInProgress = false;
+    env.Main.overview.emit('hidden');
+
+    // Scale already open when the extension is enabled: the top panel comes back.
+    env.Main.overview.visible = true;
+    for (const each of env.Main.panelManager.panels)
+        each.disable();
+    extension.enable();
+    check('kept: enable() with Scale open shows the top panel only', isStockShown(panel) && isStockHidden(bottomPanel));
+    closeScale(env);
+    extension.disable();
+    check('kept: disable() after Scale closed leaves the panel as stock', isStockShown(panel));
+}
+
+// Audit L3: the kept panel removed while Scale is open. Its actor is disposed: the space
+// drops it, the wheel check and disable() call nothing on it.
+function testPanelRemovedInScale() {
+    const env = setUp();
+    const { PanelSpace, isOnShownPanel } = env.require('./topRow');
+    const destroyHandlers = actor => [...actor._handlers.values()].filter(h => h.name === 'destroy').length;
+    env.Main.overview.visible = true;
+    env.Main.overview._hideInProgress = false;
+
+    const panel = fakePanel(TOP_PANEL);
+    const space = new PanelSpace(env.monitors[0], { panel, box: TOP_PANEL });
+    const inside = new FakeActor({ name: 'applet' });
+    panel.actor.add_actor(inside);
+    check('removed: before removal an actor of the panel counts as on it', isOnShownPanel(inside));
+    panel.actor.destroy();
+    panel.actor.emit('destroy');
+    panel.actor.contains = () => {
+        throw new Error('contains() on a disposed panel');
+    };
+    check('removed: the wheel check no longer touches the disposed panel',
+        !throws(() => isOnShownPanel(inside)) && !isOnShownPanel(inside));
+    const disables = panel.disableCalls;
+    check('removed: destroy() with Scale open calls nothing on the removed panel',
+        !throws(() => space.destroy()) && panel.disableCalls === disables);
+    check('removed: the destroy handler is disconnected', destroyHandlers(panel.actor) === 0);
+
+    const kept = fakePanel(TOP_PANEL);
+    new PanelSpace(env.monitors[0], { panel: kept, box: TOP_PANEL }).release();
+    check('removed: a normal release also disconnects the destroy handler, and still hides the panel as Scale left it',
+        destroyHandlers(kept.actor) === 0 && kept.disableCalls === 1);
+}
+
+// The extension's own step failing while Scale opens: the panel goes back to how Scale
+// left it, hidden, and Scale then gives it back as stock.
+function testPanelKeptFailure() {
+    const env = setUp();
+    const extension = env.loadExtension();
+    extension.enable();
+    const panel = fakePanel(TOP_PANEL);
+    env.Main.panelManager.panels = [panel];
+    const getRunning = env.Main.AppletManager.getRunningInstancesForUuid;
+    env.Main.AppletManager.getRunningInstancesForUuid = () => {
+        throw new Error('no applets');
+    };
+    check('failure: a failing step while Scale opens throws', throws(() => openScale(env)));
+    check('failure: the panel stays hidden as Scale left it, never enabled',
+        isStockHidden(panel) && panel.enableCalls === 0 && panelSpaceOf(env) === null);
+    closeScale(env);
+    check('failure: Scale closing gives it back as stock', isStockShown(panel));
+
+    env.Main.AppletManager.getRunningInstancesForUuid = getRunning;
+    const enable = panel.enable;
+    panel.enable = () => {
+        enable();
+        throw new Error('enable failed');
+    };
+    check('failure: a panel that fails to enable throws', throws(() => openScale(env)));
+    check('failure: it is hidden again, as Scale left it', isStockHidden(panel) && panelSpaceOf(env) === null);
+    panel.enable = enable;
+    closeScale(env);
+    check('failure: Scale closing gives it back as stock', isStockShown(panel));
+    extension.disable();
 }
 
 // No top panel on the primary screen: the panel clock centred in a band; no clock: nothing.
@@ -1029,22 +1118,22 @@ function testPanelFallbacks() {
     check('fallback: a bottom panel: its clock copied centred in a band (stock calendar used)',
         band && band.child instanceof env.Clutter.Clone && band.child.source === clockActor &&
         band.child.x_align === env.Clutter.ActorAlign.CENTER);
-    check('fallback: no copy above Scale\'s group', panelCopiesOf(env).length === 0);
+    check('fallback: the bottom panel stays hidden by Scale', isStockHidden(env.Main.panelManager.panels[0]));
     check('fallback: the search field starts under the band', searchBarOf(env).y === NATURAL_HEIGHTS['scale-clock-bar']);
     closeScale(env);
-    check('fallback: closing Scale removes the band and its copy at once', band.destroyed && env.timers.size === 0);
+    check('fallback: closing Scale removes the band and its copy at once', band.destroyed);
 
     env.Main.panelManager.panels = [fakePanel(TOP_PANEL, 0, true)];
     openScale(env);
     const [autohideBand] = clockBarsOf(env);
-    check('fallback: an autohide top panel: the clock band, no panel copy',
-        autohideBand && autohideBand.child.source === clockActor && panelCopiesOf(env).length === 0);
+    check('fallback: an autohide top panel: the clock band, the panel hidden by Scale',
+        autohideBand && autohideBand.child.source === clockActor && isStockHidden(env.Main.panelManager.panels[0]));
     closeScale(env);
 
     env.Main.AppletManager.instances = {};
     openScale(env);
     check('fallback: no top panel and no clock: nothing, the search field at the top',
-        clockBarsOf(env).length === 0 && panelCopiesOf(env).length === 0 && searchBarOf(env).y === 0);
+        clockBarsOf(env).length === 0 && panelSpaceOf(env) === null && searchBarOf(env).y === 0);
     extension.disable();
 }
 
@@ -1150,7 +1239,8 @@ function testWheelKeepsScaleOpen() {
     extension.enable();
     openScale(env);
     env.Main.modalCount = 1;
-    const scroll = { type: () => env.Clutter.EventType.SCROLL, get_scroll_direction: () => env.Clutter.ScrollDirection.DOWN };
+    const scroll = { type: () => env.Clutter.EventType.SCROLL, get_source: () => null,
+        get_scroll_direction: () => env.Clutter.ScrollDirection.DOWN };
     const stopped = global.stage.emit('captured-event', scroll);
     check('enter: the wheel switches to the next workspace', stopped && activations.join() === '1' && manager.active === workspaces[1]);
     check('enter: the wheel does not close Scale', env.Main.overview.hideCalls === 0 && env.Main.overview.visible);
@@ -1923,8 +2013,391 @@ function testDockClosePrompt() {
     check('prompt: destroy() also drops a prompt waiting for its idle', pending === 1 && idles().length === 0);
 }
 
+// The Escape guard shared by the dock menu and the applet menus: each step of a stroke.
+function testEscapeGuardSteps() {
+    const env = setUp();
+    const { stepEscapeGuard } = env.require('./escapeGuard');
+    const press = { isPress: true, isEscape: true };
+    const release = { isPress: false, isEscape: true };
+    const otherPress = { isPress: true, isEscape: false };
+    const otherRelease = { isPress: false, isEscape: false };
+    const same = (step, escapePressed, stop, done) =>
+        step.escapePressed === escapePressed && step.stop === stop && step.done === done;
+
+    check('escape guard: the press goes to the open menu and is remembered', same(stepEscapeGuard(false, press, true), true, false, false));
+    check('escape guard: after the menu closed on it, a repeated press is swallowed', same(stepEscapeGuard(true, press, false), true, true, false));
+    check('escape guard: the release is swallowed and ends the guard', same(stepEscapeGuard(true, release, false), true, true, true));
+    check('escape guard: an Escape the menu did not take goes on to Scale', same(stepEscapeGuard(false, release, false), false, false, false));
+    check('escape guard: another key pressed with the menu open forgets the Escape',
+        same(stepEscapeGuard(true, otherPress, true), false, false, false));
+    check('escape guard: another key pressed with the menu gone ends the guard',
+        same(stepEscapeGuard(true, otherPress, false), false, false, true));
+    check('escape guard: another key released changes nothing', same(stepEscapeGuard(true, otherRelease, false), true, false, false));
+}
+
+const CLOCK_BOX = { x: 830, y: 0, width: 260, height: 40 };
+const MENU_BOX = { x: 0, y: 0, width: 60, height: 40 };
+
+// A running applet at @box inside @panel's actor, its menu a FakePopupMenu with a grab, as
+// an applet's own PopupMenuManager gives it.
+function fakePanelApplet(env, panel, box) {
+    const actor = new FakeActor({ ...box });
+    panel.actor.add_actor(actor);
+    const menu = new FakePopupMenu(actor, env.imports.gi.St.Side.TOP);
+    new env.imports.ui.popupMenu.PopupMenuManager({ actor }).addMenu(menu);
+    return { actor, menu };
+}
+
+// The event being handled while @action runs, as Clutter.get_current_event() gives it.
+function during(env, event, action) {
+    env.Clutter.currentEvent = event;
+    action();
+    env.Clutter.currentEvent = null;
+}
+
+function sourcedEvent(env, type, source, symbol = 0) {
+    return { type: () => env.Clutter.EventType[type], get_source: () => source, get_key_symbol: () => symbol };
+}
+
+// Which open menu belongs to the kept panel, and which closing is an entry's activation.
+function testPanelMenuSteps() {
+    const env = setUp();
+    const { findPanelMenu, isMenuActivation } = env.require('./panelMenus');
+    const panel = fakePanel(TOP_PANEL);
+    const otherPanel = fakePanel({ ...TOP_PANEL, x: 1920 }, 1);
+    const clock = fakePanelApplet(env, panel, CLOCK_BOX);
+    const other = fakePanelApplet(env, otherPanel, CLOCK_BOX);
+    const contextMenu = new FakePopupMenu(panel.actor, env.imports.gi.St.Side.TOP);
+    const dockMenu = new FakePopupMenu(new FakeActor(), env.imports.gi.St.Side.BOTTOM);
+    const sourceless = new FakePopupMenu(null, env.imports.gi.St.Side.TOP);
+
+    check('panel menus: nothing open, none found', findPanelMenu([], panel.actor) === null &&
+        findPanelMenu(undefined, panel.actor) === null);
+    check('panel menus: an applet menu of the panel is found', findPanelMenu([clock.menu], panel.actor) === clock.menu);
+    check('panel menus: the panel\'s own context menu (source = the panel) is found',
+        findPanelMenu([contextMenu], panel.actor) === contextMenu);
+    check('panel menus: the dock menu, another panel\'s menu, a menu without source are not',
+        findPanelMenu([dockMenu, other.menu, sourceless], panel.actor) === null);
+    check('panel menus: the last opened of the panel wins', findPanelMenu([clock.menu, dockMenu, contextMenu], panel.actor) === contextMenu);
+
+    const item = new FakeActor();
+    clock.menu.actor.add_actor(item);
+    const outside = new FakeActor();
+    const { KEY_Return, KEY_KP_Enter, KEY_space } = env.Clutter;
+    check('activation: a release on an entry', isMenuActivation(sourcedEvent(env, 'BUTTON_RELEASE', item), clock.menu.actor));
+    check('activation: Return, keypad Enter, space on an entry', [KEY_Return, KEY_KP_Enter, KEY_space].every(symbol =>
+        isMenuActivation(sourcedEvent(env, 'KEY_PRESS', item, symbol), clock.menu.actor)));
+    check('activation: not a press outside, a release outside, a click on the applet', [
+        sourcedEvent(env, 'BUTTON_PRESS', outside),
+        sourcedEvent(env, 'BUTTON_RELEASE', outside),
+        sourcedEvent(env, 'BUTTON_PRESS', clock.actor),
+    ].every(event => !isMenuActivation(event, clock.menu.actor)));
+    check('activation: not Escape, not another key, not a press in the menu, not without an event', [
+        sourcedEvent(env, 'KEY_PRESS', item, ESCAPE_KEY),
+        sourcedEvent(env, 'KEY_PRESS', item, 0x61),
+        sourcedEvent(env, 'BUTTON_PRESS', item),
+        null,
+    ].every(event => !isMenuActivation(event, clock.menu.actor)));
+}
+
+// Follow-up 2026-12-03: "An app started from the Menu applet: the menu closes and Scale
+// closes"; only an entry closes Scale, and nothing stays connected after Scale.
+function testPanelMenus() {
+    const env = setUp();
+    const extension = env.loadExtension();
+    extension.enable();
+    const panel = fakePanel(TOP_PANEL);
+    const bottomPanel = fakePanel(BOTTOM_PANEL);
+    env.Main.panelManager.panels = [panel, bottomPanel];
+    const startMenu = fakePanelApplet(env, panel, MENU_BOX);
+    const bottomMenu = fakePanelApplet(env, bottomPanel, MENU_BOX);
+    env.Main.AppletManager.instances = { 'menu@cinnamon.org': [startMenu, bottomMenu] };
+    const handlers = menu => menu._handlers.size;
+    const before = handlers(startMenu.menu);
+    const item = new FakeActor();
+    startMenu.menu.actor.add_actor(item);
+
+    openScale(env);
+    check('Menu applet: one handler on the kept panel\'s Menu applet, none on the bottom panel\'s',
+        handlers(startMenu.menu) === before + 1 && handlers(bottomMenu.menu) === before);
+    startMenu.menu.open();
+    during(env, sourcedEvent(env, 'BUTTON_PRESS', new FakeActor()), () => startMenu.menu.close());
+    check('Menu applet: a click outside closes only the menu', env.Main.overview.hideCalls === 0);
+    startMenu.menu.open();
+    during(env, sourcedEvent(env, 'KEY_PRESS', item, ESCAPE_KEY), () => startMenu.menu.close());
+    check('Menu applet: Escape closes only the menu', env.Main.overview.hideCalls === 0);
+    startMenu.menu.open();
+    during(env, sourcedEvent(env, 'BUTTON_RELEASE', item), () => startMenu.menu.close());
+    check('Menu applet: an entry clicked: the menu closes, then Scale', env.Main.overview.hideCalls === 1 &&
+        !startMenu.menu.isOpen);
+
+    closeScale(env);
+    check('Menu applet: Scale closed: its handler is gone', handlers(startMenu.menu) === before);
+    startMenu.menu.open();
+    during(env, sourcedEvent(env, 'BUTTON_RELEASE', item), () => startMenu.menu.close());
+    check('Menu applet: outside Scale an entry does not touch Scale', env.Main.overview.hideCalls === 1);
+
+    openScale(env);
+    startMenu.menu.destroy();
+    check('Menu applet: disable() after the applet\'s menu was destroyed throws nothing', !throws(() => extension.disable()));
+}
+
+// Escape with any menu of the kept panel open closes only the menu; the guard stays on the
+// stage while Scale is open, and goes with it.
+function testPanelMenuEscape() {
+    const env = setUp();
+    const extension = env.loadExtension();
+    extension.enable();
+    const panel = fakePanel(TOP_PANEL);
+    env.Main.panelManager.panels = [panel];
+    const windowList = fakePanelApplet(env, panel, CLOCK_BOX);
+    const baseHandlers = stageHandlerCount();
+    openScale(env);
+    // The guard and the tray clicks' watcher.
+    check('escape: the guard is on the stage while Scale is open', stageHandlerCount() === baseHandlers + 2);
+
+    windowList.menu.open();
+    const pressStopped = global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, true));
+    windowList.menu.close();
+    const releaseStopped = global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, false));
+    check('escape: the press goes to the menu, which closes; the release does not reach Scale',
+        !pressStopped && releaseStopped && env.Main.overview.hideCalls === 0);
+    check('escape: a second Escape goes on to Scale',
+        global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, true)) === false &&
+        global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, false)) === false);
+
+    windowList.menu.open();
+    global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, true));
+    windowList.menu.close();
+    check('escape: the guard still works for the next menu',
+        global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, false)) === true);
+    check('escape: the guard stays armed between strokes', stageHandlerCount() === baseHandlers + 2);
+
+    const dockMenu = new FakePopupMenu(new FakeActor(), env.imports.gi.St.Side.BOTTOM);
+    dockMenu.open();
+    global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, true));
+    dockMenu.close();
+    check('escape: a menu off the panel is not this guard\'s',
+        global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, false)) === false);
+
+    closeScale(env);
+    check('escape: the guard goes with Scale', stageHandlerCount() === baseHandlers);
+    extension.disable();
+}
+
+// The wheel over the kept panel scrolls as outside Scale; elsewhere it switches workspace.
+function testPanelScroll() {
+    const env = setUp();
+    const { activations } = setUpWorkspaces(4);
+    const extension = env.loadExtension();
+    extension.enable();
+    const panel = fakePanel(TOP_PANEL);
+    env.Main.panelManager.panels = [panel];
+    const windowList = fakePanelApplet(env, panel, CLOCK_BOX);
+    openScale(env);
+    env.Main.modalCount = 1;
+    const scroll = source => ({ type: () => env.Clutter.EventType.SCROLL, get_source: () => source,
+        get_scroll_direction: () => env.Clutter.ScrollDirection.DOWN });
+    check('wheel: over the panel it goes on to the applet, no switch',
+        global.stage.emit('captured-event', scroll(windowList.actor)) === false && activations.length === 0);
+    check('wheel: elsewhere it switches workspace',
+        global.stage.emit('captured-event', scroll(new FakeActor())) === true && activations.join() === '1');
+    extension.disable();
+}
+
+// Super closes a menu of the kept panel, then Scale; every other case unchanged.
+function testSuperAction() {
+    const env = setUp();
+    const { getSuperAction, SuperAction } = env.require('./superKey');
+    const state = changes => ({ expoVisible: false, scaleOnlyModal: false, nothingModal: false, msSinceHide: 1000,
+        panelMenuAboveScale: false, ...changes });
+
+    check('super: Scale alone closes', getSuperAction(state({ scaleOnlyModal: true })) === SuperAction.HIDE);
+    check('super: nothing open opens Scale', getSuperAction(state({ nothingModal: true })) === SuperAction.SHOW);
+    check('super: not again within the reopen guard',
+        getSuperAction(state({ nothingModal: true, msSinceHide: 100 })) === SuperAction.NONE);
+    check('super: Expo is left to Cinnamon', getSuperAction(state({ expoVisible: true, panelMenuAboveScale: true })) === SuperAction.NONE);
+    check('super: a panel menu above Scale closes, then Scale',
+        getSuperAction(state({ panelMenuAboveScale: true })) === SuperAction.CLOSE_MENU_AND_HIDE);
+    check('super: the dock menu, a dialog or a drag above Scale: nothing', getSuperAction(state()) === SuperAction.NONE);
+
+    const superKey = env.require('./superKey');
+    const topRow = env.require('./topRow');
+    const panel = fakePanel(TOP_PANEL);
+    env.Main.panelManager.panels = [panel];
+    const startMenu = fakePanelApplet(env, panel, MENU_BOX);
+    env.Main.expo = { visible: false };
+    env.Main.overview.visible = true;
+    env.Main.modalCount = 1;
+    const row = topRow.createTopRow();
+    startMenu.menu.open();
+    superKey.toggleScale();
+    check('super: through toggleScale, the open Menu applet menu closes and Scale hides',
+        !startMenu.menu.isOpen && env.Main.overview.hideCalls === 1 && env.Main.modalCount === 1);
+
+    env.Main.overview.visible = true;
+    env.Main.modalCount = 3;
+    startMenu.menu.open();
+    superKey.toggleScale();
+    check('super: a panel menu with a dialog above: nothing', startMenu.menu.isOpen && env.Main.overview.hideCalls === 1);
+    startMenu.menu.close();
+    env.Main.modalCount = 1;
+
+    const dockMenu = new FakePopupMenu(new FakeActor(), env.imports.gi.St.Side.BOTTOM);
+    new env.imports.ui.popupMenu.PopupMenuManager({ actor: dockMenu.sourceActor }).addMenu(dockMenu);
+    dockMenu.open();
+    superKey.toggleScale();
+    check('super: the dock menu above Scale: nothing', dockMenu.isOpen && env.Main.overview.hideCalls === 1);
+    dockMenu.close();
+    row.release();
+
+    startMenu.menu.open();
+    superKey.toggleScale();
+    check('super: once Scale\'s top row is gone, no panel menu counts', startMenu.menu.isOpen &&
+        env.Main.overview.hideCalls === 1);
+}
+
+// Which tray press Scale takes, and what reaches the app once Scale's grab is released.
+function testTrayClickSteps() {
+    const env = setUp();
+    const { isTrayPressToTake, planDelivery } = env.require('./trayClicks');
+    const press = changes => ({ onTrayIcon: true, scaleOnlyModal: true, isSecondary: false, ctrlHeld: false, ...changes });
+
+    check('tray: a left, middle or right press on an icon in Scale is taken',
+        isTrayPressToTake(press()) && isTrayPressToTake(press({ isSecondary: true })));
+    check('tray: Ctrl+right click is left to the applet\'s context menu',
+        !isTrayPressToTake(press({ isSecondary: true, ctrlHeld: true })) && isTrayPressToTake(press({ ctrlHeld: true })));
+    check('tray: not on an icon, or a menu or dialog above Scale: not taken',
+        !isTrayPressToTake(press({ onTrayIcon: false })) && !isTrayPressToTake(press({ scaleOnlyModal: false })));
+
+    const plan = changes => planDelivery({ isIconShown: true, isScaleVisible: false, released: false, ...changes });
+    check('tray: released already: press then release', JSON.stringify(plan({ released: true })) ===
+        JSON.stringify({ press: true, release: true, swallowRelease: false }));
+    check('tray: still held: the press only, the release goes to the icon itself',
+        JSON.stringify(plan()) === JSON.stringify({ press: true, release: false, swallowRelease: false }));
+    check('tray: icon removed or Scale open again: nothing sent, a release still to come is swallowed',
+        JSON.stringify(plan({ isIconShown: false })) === JSON.stringify({ press: false, release: false, swallowRelease: true }) &&
+        JSON.stringify(plan({ isScaleVisible: true, released: true })) === JSON.stringify({ press: false, release: false, swallowRelease: false }));
+}
+
+// A tray applet with one icon inside @panel's actor. The icon's proxy records its D-Bus calls.
+function fakeTrayApplet(env, panel) {
+    const actor = new FakeActor({ x: 1500, width: 200, height: 40 });
+    panel.actor.add_actor(actor);
+    const calls = [];
+    const icon = {
+        name: 'dropbox',
+        actor: new FakeActor({ x: 1500, width: 24, height: 40 }),
+        getEventPositionInfo: () => [1500, 40, 'top'],
+        proxy: {
+            call_button_press: (x, y, button, time) => calls.push(`press ${button} ${x},${y} t${time}`),
+            call_button_release: (x, y, button, time) => calls.push(`release ${button} ${x},${y} t${time}`),
+        },
+    };
+    actor.add_actor(icon.actor);
+    const applet = { actor, statusIcons: { dropbox: icon } };
+    env.Main.AppletManager.instances['xapp-status@cinnamon.org'] = [applet];
+    return { applet, icon, calls };
+}
+
+function trayButtonEvent(env, type, source, button, state = 0) {
+    return { type: () => env.Clutter.EventType[type], get_source: () => source, get_button: () => button,
+        get_state: () => state };
+}
+
+// Follow-up 2026-12-03, "ce bloc n'autorise pas le right click": a tray click in Scale
+// closes Scale, then reaches the app once Scale's grab is released, in order.
+function testTrayClicks() {
+    const env = setUp();
+    const extension = env.loadExtension();
+    global.display = { get_current_time_roundtrip: () => 77 };
+    const panel = fakePanel(TOP_PANEL);
+    env.Main.panelManager.panels = [panel];
+    const { applet, icon, calls } = fakeTrayApplet(env, panel);
+    const stageHandlers = () => global.stage._handlers.size;
+    const overviewHandlers = () => env.Main.overview._handlers.size;
+    const runIdles = () => [...env.timers.values()].filter(timer => timer.delay === 'idle').forEach(timer => timer.callback());
+    const stage = (type, button, source = icon.actor, state = 0) =>
+        global.stage.emit('captured-event', trayButtonEvent(env, type, source, button, state));
+    const ctrl = env.Clutter.ModifierType.CONTROL_MASK;
+    const reopen = () => {
+        openScale(env);
+        env.Main.modalCount = 1;
+    };
+
+    check('tray: outside Scale the press goes on to the icon', stage('BUTTON_PRESS', BUTTON.SECONDARY) === false);
+    extension.enable();
+    const stageBefore = stageHandlers();
+    const overviewBefore = overviewHandlers();
+    check('tray: enabled with Scale closed, nothing more on the stage', stage('BUTTON_PRESS', BUTTON.SECONDARY) === false);
+
+    reopen();
+    check('tray: right press in Scale is taken and closes Scale, nothing sent yet',
+        stage('BUTTON_PRESS', BUTTON.SECONDARY) === true && env.Main.overview.hideCalls === 1 && calls.length === 0);
+    check('tray: its release while Scale closes is held', stage('BUTTON_RELEASE', BUTTON.SECONDARY) === true && calls.length === 0);
+    closeScale(env);
+    check('tray: not sent inside \'hidden\', Scale still holds its grab there', calls.length === 0);
+    runIdles();
+    check('tray: in the idle after \'hidden\': press then release, at the icon\'s place, server time now',
+        calls.join() === 'press 3 1500,40 t77,release 3 1500,40 t77');
+    check('tray: nothing left on the stage or the overview once Scale is closed and the click sent',
+        stageHandlers() === stageBefore && overviewHandlers() === overviewBefore && env.timers.size === 0);
+    check('tray: a later release goes on as stock', stage('BUTTON_RELEASE', BUTTON.SECONDARY) === false);
+
+    calls.length = 0;
+    reopen();
+    stage('BUTTON_PRESS', BUTTON.PRIMARY);
+    closeScale(env);
+    runIdles();
+    check('tray: left button still held when the grab goes: the press only', calls.join() === 'press 1 1500,40 t77');
+    check('tray: its release then reaches the icon\'s own handler, after the press',
+        stage('BUTTON_RELEASE', BUTTON.PRIMARY) === false && stageHandlers() === stageBefore);
+
+    calls.length = 0;
+    reopen();
+    stage('BUTTON_PRESS', BUTTON.MIDDLE);
+    check('tray: a release of another button is not held', stage('BUTTON_RELEASE', BUTTON.PRIMARY) === false);
+    closeScale(env);
+    reopen();
+    runIdles();
+    check('tray: Scale open again before the grab went: nothing sent', calls.length === 0);
+    check('tray: the release still to come is swallowed, the app never gets it alone',
+        stage('BUTTON_RELEASE', BUTTON.MIDDLE) === true && calls.length === 0);
+    check('tray: then everything is stock again', stage('BUTTON_RELEASE', BUTTON.MIDDLE) === false);
+
+    stage('BUTTON_PRESS', BUTTON.SECONDARY);
+    stage('BUTTON_RELEASE', BUTTON.SECONDARY);
+    delete applet.statusIcons.dropbox;
+    closeScale(env);
+    runIdles();
+    check('tray: icon removed before delivery: nothing sent, nothing left connected',
+        calls.length === 0 && stageHandlers() === stageBefore && overviewHandlers() === overviewBefore);
+    applet.statusIcons.dropbox = icon;
+
+    reopen();
+    check('tray: Ctrl+right click goes on to the applet\'s context menu',
+        stage('BUTTON_PRESS', BUTTON.SECONDARY, icon.actor, ctrl) === false && env.Main.overview.visible);
+    check('tray: a press elsewhere on the panel goes on', stage('BUTTON_PRESS', BUTTON.PRIMARY, panel.actor) === false);
+    env.Main.modalCount = 2;
+    check('tray: with a menu above Scale the press goes on (it closes that menu)',
+        stage('BUTTON_PRESS', BUTTON.PRIMARY) === false);
+    env.Main.modalCount = 1;
+    check('tray: a scroll on the icon goes on', global.stage.emit('captured-event',
+        { type: () => env.Clutter.EventType.SCROLL, get_source: () => icon.actor }) === false);
+
+    stage('BUTTON_PRESS', BUTTON.PRIMARY);
+    extension.disable();
+    check('tray: disable() with a click pending drops it: nothing left connected or scheduled',
+        global.stage._handlers.size === 0 && env.timers.size === 0);
+    closeScale(env);
+    runIdles();
+    check('tray: and nothing is sent', calls.length === 0);
+}
+
 testPanelChoice();
-testPanelCopy();
+testPanelKept();
+testPanelKeptFailure();
+testPanelRemovedInScale();
 testPanelFallbacks();
 testThumbnailClickEntersWorkspace();
 testWheelKeepsScaleOpen();
@@ -1945,6 +2418,14 @@ testDockMenuPosition();
 testDockMenuLifecycle();
 testDockMenuThroughDock();
 testDockClosePrompt();
+testEscapeGuardSteps();
+testPanelMenuSteps();
+testPanelMenus();
+testPanelMenuEscape();
+testPanelScroll();
+testSuperAction();
+testTrayClickSteps();
+testTrayClicks();
 
 if (failures > 0) {
     print(`${failures} failure(s)`);

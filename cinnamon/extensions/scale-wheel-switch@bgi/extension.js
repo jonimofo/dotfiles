@@ -10,6 +10,7 @@ const SuperKey = require('./superKey');
 const AppSearch = require('./appSearch');
 const AppDock = require('./appDock');
 const TopRow = require('./topRow');
+const TrayClicks = require('./trayClicks');
 const HotCornerFullscreen = require('./hotCornerFullscreen');
 const UiHelpers = require('./uiHelpers');
 
@@ -69,6 +70,9 @@ function onCapturedEvent(actor, event) {
         return Clutter.EVENT_PROPAGATE;
     if (!UiHelpers.isScaleTheOnlyModal() || Main.overview.animationInProgress)
         return Clutter.EVENT_PROPAGATE;
+    // The panel kept in Scale scrolls as outside Scale (window list, volume).
+    if (TopRow.isOnShownPanel(event.get_source()))
+        return Clutter.EVENT_PROPAGATE;
 
     const direction = directionFromEvent(event);
     if (direction === null || Date.now() - lastSwitchTime < COOLDOWN_MS)
@@ -78,7 +82,7 @@ function onCapturedEvent(actor, event) {
     return Clutter.EVENT_STOP;
 }
 
-// Primary monitor, top to bottom: the top row (panel copy or clock band), search field, workspace strip, Scale's windows, dock.
+// Primary monitor, top to bottom: the top row (kept panel or clock band), search field, workspace strip, Scale's windows, dock.
 // Every other monitor: its workspace strip, then Scale's windows, which take no click while
 // the search has text.
 // Built from the monitor list and the pinned apps at each opening: both may change while
@@ -88,8 +92,6 @@ function showHeader() {
         return;
 
     try {
-        // Scale opened again while the last copy waits for the panel's fade-in.
-        TopRow.destroyReleasedCopies();
         topRow = TopRow.createTopRow();
         const topRowHeight = topRow ? topRow.getHeight() : 0;
         search = new AppSearch.AppSearch(topRowHeight);
@@ -184,7 +186,7 @@ function disable() {
         Main.overview.disconnect(id);
     overviewSignalIds = [];
     hideHeader();
-    TopRow.destroyReleasedCopies();
+    TrayClicks.disable();
     AppSearch.disable();
     MonitorDrop.disable();
     WindowDrag.disable();

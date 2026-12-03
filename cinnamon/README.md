@@ -71,9 +71,21 @@ strip with one thumbnail per workspace, all centered, then Scale's windows, then
 applications. The panel, the search field and the dock are on the primary screen only;
 every other screen has its own strip at its very top.
 
-- The top panel of the primary screen stays as it is: Scale hides the panels, and shows a
-  live copy of that one at its pixels, icons and clock included, which takes no click. Nothing
-  changes at the top of the screen when Scale opens or closes.
+- The top panel of the primary screen stays shown and active above Scale: every applet
+  takes its clicks, hover, tooltips and wheel as outside Scale. Scale hides the other
+  panels. Nothing changes at the top of the screen when Scale opens or closes.
+- A menu opened from that panel (an applet's menu, a right click menu, the window list's
+  menus) shows above Scale. A click outside it or Escape closes only the menu (a second
+  Escape closes Scale), Super closes the menu and Scale. A menu entry that opens a window
+  or an app also closes Scale: an app started from the Menu applet, a settings page,
+  GNOME Calendar, the screenshot tool. A toggle, a slider or a list keeps both open.
+- A click on a window of the window list, or on one of its previews, closes Scale on that
+  window (`Main.activateWindow`). A click on the focused window's button minimises it,
+  as outside Scale, and Scale stays.
+- A click on a tray icon (Dropbox, Telegram, ...), any button, closes Scale, then reaches
+  the app once Scale has released its grab: the app's menu or window opens on the desktop.
+  Ctrl+right click opens the applet's own menu above Scale, as outside Scale; the wheel
+  over an icon is unchanged.
 - Without a top panel on the primary screen (panel at the bottom, on another screen, or set
   to autohide), the panel clock is copied, centred in a band at the top. Without a running
   calendar applet either, nothing is shown above the search field.
@@ -210,12 +222,14 @@ Then give Super back to the Menu (see above).
   among Scale's windows. No wait on a still-open window was added: it would be a guess.
 - Close skips the windows Scale does not show (skip-taskbar windows, an app's dialogs
   attached to a window) and the ones muffin says cannot be closed.
-- A top panel set to autohide or intellihide is not copied: Scale shows the clock band
-  instead, since Cinnamon may hide that panel and the copy would be an empty band.
-- The panel's place is read when Scale opens: a panel moved or resized while it is open
-  keeps the old place until the next opening. The copy shows the panel as it was drawn, a
-  hover highlight included if the pointer was on an applet when Scale opened; the applets'
-  menus cannot be opened from it.
+- A top panel set to autohide or intellihide is not kept: Scale shows the clock band
+  instead, since Cinnamon may hide that panel and the top of Scale would be an empty band.
+  The clock band takes no click.
+- The panel's height is read when Scale opens: a panel moved or resized while it is open
+  keeps the old space until the next opening.
+- A tray icon's right click closes Scale before the app's menu shows: the app draws its
+  own menu, which cannot take its grab while Scale holds its own. Keeping Scale open
+  would mean releasing Scale's grab while it stays drawn, and was left out (see the plan).
 
 ## How it is built
 
@@ -225,7 +239,8 @@ then [`documentation/plans/2026-11-12-cinnamon-scale-dock.md`](../documentation/
 then [`documentation/plans/2026-11-17-cinnamon-scale-clock.md`](../documentation/plans/2026-11-17-cinnamon-scale-clock.md) for the date and time, then the top panel,
 then [`documentation/plans/2026-11-17-cinnamon-scale-enter-workspace.md`](../documentation/plans/2026-11-17-cinnamon-scale-enter-workspace.md) for entering a workspace,
 then [`documentation/plans/2026-11-18-cinnamon-scale-reorder-workspaces.md`](../documentation/plans/2026-11-18-cinnamon-scale-reorder-workspaces.md) for reordering workspaces,
-then [`documentation/plans/2026-11-19-cinnamon-scale-dock-menu.md`](../documentation/plans/2026-11-19-cinnamon-scale-dock-menu.md) for the dock icon menu.
+then [`documentation/plans/2026-11-19-cinnamon-scale-dock-menu.md`](../documentation/plans/2026-11-19-cinnamon-scale-dock-menu.md) for the dock icon menu,
+then [`documentation/plans/2026-12-03-cinnamon-scale-panel-clicks.md`](../documentation/plans/2026-12-03-cinnamon-scale-panel-clicks.md) for the panel kept active in Scale.
 
 The extension relies on private parts of Cinnamon 6.4 (`metadata.json` pins that version).
 Everything it changes is undone when it is disabled. Check this list after a Cinnamon upgrade.
@@ -257,7 +272,7 @@ Private fields and methods read, called or written:
 
 | Object | Members | Used for |
 |---|---|---|
-| `Main.overview` | `_group`, `_coverPane`, `_hideInProgress` | where the panel's click blocker, the header and the dock are inserted, close animation in progress |
+| `Main.overview` | `_group`, `_coverPane`, `_hideInProgress` | where the panel's click blocker, the header and the dock are inserted, close animation in progress (the panels already given back) |
 | `Main.overview` | `_group` (insertion bar added right above each strip) | the bar marking where a dragged thumbnail lands |
 | `Main.overview.workspacesView` | `_workspaces`, `actor` (opacity written) | reach each workspace, hide the windows during a search |
 | `Main.overview.workspacesView` | `_workspaces` (sorted in place), `_updateWorkspaceActors(false)`, `_scrollAdjustment.value` and `_animatingScroll` (written) | keeping Scale's big view on the active workspace after a reorder |
@@ -275,9 +290,13 @@ Private fields and methods read, called or written:
 | `imports.ui.dnd` | a monitor's `dragDrop(event)` with `event.targetActor`, returning `DragDropResult.CONTINUE` | clearing the highlights of the targets that do not take a drop |
 | `Main` | `modalCount` | is Scale the only modal |
 | `Main.AppletManager` | `getRunningInstancesForUuid('grouped-window-list@cinnamon.org')` | the panel's window list applet |
-| `Main.panelManager` | `getPanelsInMonitor(primaryIndex)`, each panel's `actor` and `isHideable()` | the top panel copied in Scale, never an autohide one |
+| `Main.panelManager` | `getPanelsInMonitor(primaryIndex)`, each panel's `actor`, `isHideable()`, `enable()` and `disable()` | the top panel kept shown in Scale, never an autohide one, and hidden again when the extension stops while Scale is open |
+| `global` | `menuStack` (open `PopupMenu`s, in opening order), each menu's `getPanel()` and `sourceActor` | the open menu of the kept panel, for Super and Escape |
 | `Main.AppletManager` | `getRunningInstancesForUuid('calendar@bgi')`, then `('calendar@cinnamon.org')`, the applet's `actor` | the clock of the fallback band |
 | grouped window list applet | `settings` (its `AppletSettings`), key `pinned-apps` | the pinned apps of the dock |
+| `Main.AppletManager` | `getRunningInstancesForUuid('xapp-status@cinnamon.org')`, the applet's `actor` and `statusIcons` (its `XAppStatusIcon`s by app), each icon's `actor`, `name`, `getEventPositionInfo(actor)` and `proxy` (`call_button_press`, `call_button_release`) | a tray click in Scale sent to the app after Scale closes, as the icon's own handlers send it |
+| `Main.overview` | `_hideDone` order: `hidden` emitted, then `_syncInputMode()` pops the grab | a tray click is sent in the idle after `hidden`, once the grab is gone |
+| `Main.AppletManager` | `getRunningInstancesForUuid('menu@cinnamon.org')`, the applet's `actor` and `menu` (`actor`, `open-state-changed`) | an app started from the Menu applet closes Scale |
 | `PopupMenu.PopupMenu` | `_calculatePosition` (overridden in a subclass), `sideFlipped` (written) | the dock menu above its icon; the stock placement for a menu attached below puts it at the monitor's bottom edge, over the dock |
 
 Assumptions about behaviour:
@@ -324,11 +343,30 @@ Assumptions about behaviour:
   each panel eases to opacity 0 in 0.2 s, then `actor.hide()`), and gives them back as it
   starts to close (`enablePanels()`: `actor.show()`, then an ease to 255 in 0.2 s), while
   Scale's group fades out in 0.2 s. The panels are stacked above `global.overlay_group`.
-- A `Clutter.Clone` paints its source with the clone's own opacity, whatever the source's
-  opacity, and still paints a hidden source: the panel's copy stays whole while the panel
-  fades. It is in `global.overlay_group` above Scale's group, so it does not fade with the
-  group. After Scale closes, it stays until the panel's `notify::opacity` reports 255, or
-  1 s at most.
+- The overview emits `showing` in the same call as `disablePanels()`, before any frame is
+  drawn. `Panel.enable()` there starts an ease to 255 that replaces the fade-out
+  (`_easeActor` removes the opacity transition, which stops unfinished, so its
+  `onComplete`, the `actor.hide()`, never runs; with animations off the hide has run and
+  `enable()` shows the panel again in the same call). The kept panel therefore never
+  fades, and Scale's `enablePanels()` at closing finds it as it leaves every panel. Its
+  `disable()` also set `_mouseEntered` to false, as stock Scale does.
+- The panels are added to `Main.uiGroup` after `global.overlay_group` (Scale's group) was
+  put there (`main.js`), so the kept panel and its menus show above Scale. `Main.pushModal`
+  grabs the whole stage (`global.begin_modal`), not one actor: the panel keeps the pointer
+  while Scale is open, and each menu's own `PopupMenuManager` grab (`Main.modalCount` 2)
+  closes it on a press outside and stops that press, so it reaches nothing under it.
+- A menu closes on a press outside, on a release outside, on a press on its applet, or on
+  Escape; an entry activates on a release, or on Return, keypad Enter or space
+  (`SimpleMenuItem` in the Menu applet, `PopupBaseMenuItem`). The Menu applet's entries
+  close its menu in the same call, so `Clutter.get_current_event()` during the close tells
+  an entry from the rest.
+- The window list (`grouped-window-list@cinnamon.org`) activates a window with
+  `Main.activateWindow`, which closes Scale; its previews are a `PopupMenu` in
+  `Main.uiGroup`, its right click menu has its own grab. The tray (`xapp-status`) sends the
+  click to the app over D-Bus: the app draws its own menu, outside Cinnamon, while Scale
+  holds the pointer.
+- `Main._stageEventHandler` runs the Super hotkey whatever the modal count, so Super still
+  reaches the extension with a panel menu open.
 - `extension.sh reload` calls the D-Bus method `org.Cinnamon.ReloadXlet(uuid, "EXTENSION")`.
 
 ## Quick Settings: what it does
@@ -346,7 +384,9 @@ the menu:
 - Header: battery level and charging state on the left (hidden without a battery), then
   four round buttons. Screenshot starts `flameshot gui`, Settings opens System Settings,
   Lock locks the screen, Power opens Cinnamon's end-session dialog (suspend, restart, shut
-  down). Each closes the menu first.
+  down). Each closes the menu first. With the menu opened from the panel in Scale,
+  Screenshot and Settings also close Scale, as do the Settings entries of the lists and
+  the 802.1x Wi-Fi wizard; Lock, Power, the toggles, sliders and lists keep Scale open.
 - Sliders: Sound (default output), Microphone (default input), Brightness, Warmth. Sound and
   Microphone follow the handle live, like the stock sound applet. Brightness sets every
   external monitor that answers DDC/CI to the same value when the handle is released, or
@@ -632,9 +672,10 @@ scripts/cinnamon-extension-check.sh     # syntax, metadata.json, settings-schema
 scripts/cinnamon-applet-test.sh         # applet.sh, against stub gsettings and gdbus
 scripts/cinnamon-extension-test.sh      # extension.sh, against the same stubs
 scripts/cinnamon-hot-corner-test.sh     # scale-wheel-switch hot corners over fullscreen windows, on fakes
-scripts/cinnamon-scale-test.sh          # scale-wheel-switch search, clicks, drop highlights, dock sizes, dock menu, panel copy, thumbnail click, workspace reorder, on fakes
+scripts/cinnamon-scale-test.sh          # scale-wheel-switch search, clicks, drop highlights, dock sizes, dock menu, kept panel and its menus, tray clicks, thumbnail click, workspace reorder, on fakes
 scripts/cinnamon-quick-settings-test.sh # applet logic, no real setting or device touched
 scripts/cinnamon-calendar-test.sh       # calendar@bgi texts, time zones, tick clock, day marker, stylesheet rules
+scripts/cinnamon-applet-copies-test.sh  # files copied into several applets (overviewExit.js) stay identical
 ```
 
 Prerequisites: `node` and `jq` for the check, `gjs` with the libnm and Cvc typelibs for the
@@ -688,6 +729,9 @@ Cinnamon 6.4) with a second time zone and its own look:
   the clocks; it is always active.
 - At the bottom left, the stock "Date and Time Settings" entry is a button as wide as its
   label, with the Today button's look.
+
+Opened from the panel in Scale, the entries that open a window (the date or an event,
+which open GNOME Calendar, and the Settings button) also close Scale.
 
 The look lives in `applets/calendar@bgi/stylesheet.css`, under the applet's own classes:
 other menus and the stock calendar are not touched. Its colours are the owner's validated

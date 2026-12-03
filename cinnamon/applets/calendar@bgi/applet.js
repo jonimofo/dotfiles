@@ -19,6 +19,7 @@ const EventCount = require('./eventCount');
 const Appearance = require('./appearance');
 const TickClock = require('./tickClock');
 const Refresh = require('./refresh');
+const OverviewExit = require('./overviewExit');
 
 
 class CinnamonCalendarApplet extends Applet.TextApplet {
@@ -91,7 +92,7 @@ class CinnamonCalendarApplet extends Applet.TextApplet {
                                                   y_fill: false, y_align: St.Align.MIDDLE });
 
             this.event_list = this.events_manager.get_event_list();
-            this.event_list.connect("launched-calendar", Lang.bind(this.menu, this.menu.toggle));
+            this.event_list.connect("launched-calendar", () => this._onCalendarLaunched());
 
             // hack to allow event list scrollbar to be dragged.
             this.event_list.connect("start-pass-events", Lang.bind(this.menu, () => {
@@ -287,6 +288,13 @@ class CinnamonCalendarApplet extends Applet.TextApplet {
     _onLaunchSettings() {
         this.menu.close();
         Util.spawnCommandLine("cinnamon-settings calendar");
+        OverviewExit.leaveOverview(Main.overview);
+    }
+
+    // GNOME Calendar opened from the menu (a date, a day without events, an event).
+    _onCalendarLaunched() {
+        this.menu.toggle();
+        OverviewExit.leaveOverview(Main.overview);
     }
 
     _updateFormatString() {

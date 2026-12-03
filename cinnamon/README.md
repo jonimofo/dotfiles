@@ -72,8 +72,16 @@ applications. The panel, the search field and the dock are on the primary screen
 every other screen has its own strip at its very top.
 
 - The top panel of the primary screen stays as it is: Scale hides the panels, and shows a
-  live copy of that one at its pixels, icons and clock included, which takes no click. Nothing
-  changes at the top of the screen when Scale opens or closes.
+  live copy of that one at its pixels, icons and clock included. Nothing changes at the top
+  of the screen when Scale opens or closes.
+- In that copy, a left click on the clock (`calendar@bgi`) or on Quick Settings
+  (`quick-settings@bgi`) opens its menu above Scale, at its usual place; the pointer over
+  them shows their hover look. A second click on the same applet closes the menu, a click
+  on the other one switches menus, a click outside or Escape closes only the menu (a
+  second Escape closes Scale), Super closes the menu and Scale. A menu entry that opens a
+  window or an app (a settings page, GNOME Calendar, the screenshot tool) also closes
+  Scale; a toggle, a slider or a list keeps both open. The rest of the copy takes no
+  click.
 - Without a top panel on the primary screen (panel at the bottom, on another screen, or set
   to autohide), the panel clock is copied, centred in a band at the top. Without a running
   calendar applet either, nothing is shown above the search field.
@@ -214,8 +222,11 @@ Then give Super back to the Menu (see above).
   instead, since Cinnamon may hide that panel and the copy would be an empty band.
 - The panel's place is read when Scale opens: a panel moved or resized while it is open
   keeps the old place until the next opening. The copy shows the panel as it was drawn, a
-  hover highlight included if the pointer was on an applet when Scale opened; the applets'
-  menus cannot be opened from it.
+  hover highlight included if the pointer was on an applet when Scale opened. Only the clock
+  and Quick Settings open their menu from it; the other applets, the applets' right click
+  menus and the clock band take no click.
+- From Scale, a click on the other applet while a menu is open switches menus in one
+  click; on the real panel Cinnamon needs two (the first only closes the open menu).
 
 ## How it is built
 
@@ -225,7 +236,8 @@ then [`documentation/plans/2026-11-12-cinnamon-scale-dock.md`](../documentation/
 then [`documentation/plans/2026-11-17-cinnamon-scale-clock.md`](../documentation/plans/2026-11-17-cinnamon-scale-clock.md) for the date and time, then the top panel,
 then [`documentation/plans/2026-11-17-cinnamon-scale-enter-workspace.md`](../documentation/plans/2026-11-17-cinnamon-scale-enter-workspace.md) for entering a workspace,
 then [`documentation/plans/2026-11-18-cinnamon-scale-reorder-workspaces.md`](../documentation/plans/2026-11-18-cinnamon-scale-reorder-workspaces.md) for reordering workspaces,
-then [`documentation/plans/2026-11-19-cinnamon-scale-dock-menu.md`](../documentation/plans/2026-11-19-cinnamon-scale-dock-menu.md) for the dock icon menu.
+then [`documentation/plans/2026-11-19-cinnamon-scale-dock-menu.md`](../documentation/plans/2026-11-19-cinnamon-scale-dock-menu.md) for the dock icon menu,
+then [`documentation/plans/2026-12-03-cinnamon-scale-panel-clicks.md`](../documentation/plans/2026-12-03-cinnamon-scale-panel-clicks.md) for the clock and Quick Settings menus.
 
 The extension relies on private parts of Cinnamon 6.4 (`metadata.json` pins that version).
 Everything it changes is undone when it is disabled. Check this list after a Cinnamon upgrade.
@@ -278,6 +290,7 @@ Private fields and methods read, called or written:
 | `Main.panelManager` | `getPanelsInMonitor(primaryIndex)`, each panel's `actor` and `isHideable()` | the top panel copied in Scale, never an autohide one |
 | `Main.AppletManager` | `getRunningInstancesForUuid('calendar@bgi')`, then `('calendar@cinnamon.org')`, the applet's `actor` | the clock of the fallback band |
 | grouped window list applet | `settings` (its `AppletSettings`), key `pinned-apps` | the pinned apps of the dock |
+| `Main.AppletManager` | `getRunningInstancesForUuid('calendar@bgi')` and `('quick-settings@bgi')`, the applet's `actor`, `menu` (`isOpen`, `close()`, `open-state-changed`) and `on_applet_clicked(event)` | the zones that open the clock and Quick Settings menus from the panel copy, Super closing such a menu |
 | `PopupMenu.PopupMenu` | `_calculatePosition` (overridden in a subclass), `sideFlipped` (written) | the dock menu above its icon; the stock placement for a menu attached below puts it at the monitor's bottom edge, over the dock |
 
 Assumptions about behaviour:
@@ -329,6 +342,18 @@ Assumptions about behaviour:
   fades. It is in `global.overlay_group` above Scale's group, so it does not fade with the
   group. After Scale closes, it stays until the panel's `notify::opacity` reports 255, or
   1 s at most.
+- An applet's menu (`Applet.AppletPopupMenu`) opened from the panel copy: `open()` puts it in
+  `Main.uiGroup` right below the panels, which `global.overlay_group` (Scale) is below, so
+  it shows above Scale. `_calculatePosition()` reads the applet actor's allocation, kept
+  while Scale hides the panel. The applet's own `PopupMenuManager` grab (`Main.modalCount`
+  2) closes it on a press outside it and stops that press in its `captured-event` handler
+  (`_onEventCapture`: `_closeMenu()`, then `return true`), so the press neither reaches
+  Scale nor the zone under it; the release then goes on, so the zones read a release
+  after such a press (`Clutter.get_current_event()` during the close) as the second click
+  or the switch to the other applet. The same grab blocks the zones' enter and leave
+  events, so the hover look is set again from `has_pointer` when the menu closes.
+- `Main._stageEventHandler` runs the Super hotkey whatever the modal count, so Super still
+  reaches the extension with an applet menu open.
 - `extension.sh reload` calls the D-Bus method `org.Cinnamon.ReloadXlet(uuid, "EXTENSION")`.
 
 ## Quick Settings: what it does
@@ -346,7 +371,9 @@ the menu:
 - Header: battery level and charging state on the left (hidden without a battery), then
   four round buttons. Screenshot starts `flameshot gui`, Settings opens System Settings,
   Lock locks the screen, Power opens Cinnamon's end-session dialog (suspend, restart, shut
-  down). Each closes the menu first.
+  down). Each closes the menu first. With the menu opened from Scale's panel copy,
+  Screenshot and Settings also close Scale, as do the Settings entries of the lists and
+  the 802.1x Wi-Fi wizard; Lock, Power, the toggles, sliders and lists keep Scale open.
 - Sliders: Sound (default output), Microphone (default input), Brightness, Warmth. Sound and
   Microphone follow the handle live, like the stock sound applet. Brightness sets every
   external monitor that answers DDC/CI to the same value when the handle is released, or
@@ -688,6 +715,9 @@ Cinnamon 6.4) with a second time zone and its own look:
   the clocks; it is always active.
 - At the bottom left, the stock "Date and Time Settings" entry is a button as wide as its
   label, with the Today button's look.
+
+Opened from Scale's panel copy, the entries that open a window (the date or an event,
+which open GNOME Calendar, and the Settings button) also close Scale.
 
 The look lives in `applets/calendar@bgi/stylesheet.css`, under the applet's own classes:
 other menus and the stock calendar are not touched. Its colours are the owner's validated

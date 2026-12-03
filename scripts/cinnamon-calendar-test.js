@@ -688,6 +688,36 @@ function testStylesheet() {
         unused.length === 0);
 }
 
+// The menu's entries that open a window: GNOME Calendar, the settings page.
+const WINDOW_OPENING_METHODS = ['_onLaunchSettings', '_onCalendarLaunched'];
+
+// A fake overview: hide() counted, and visible drops as Cinnamon's does.
+function fakeOverview(visible) {
+    const overview = { visible, hideCalls: 0 };
+    overview.hide = () => {
+        overview.hideCalls++;
+        overview.visible = false;
+    };
+    return overview;
+}
+
+// Owner's choice "Comme GNOME": an entry that opens a window from Scale closes Scale too;
+// outside Scale nothing changes.
+function testLeaveOverview() {
+    const { leaveOverview } = load('./overviewExit');
+    const scale = fakeOverview(true);
+    leaveOverview(scale);
+    check('overview: a window opened from Scale closes Scale', scale.hideCalls === 1 && !scale.visible);
+    const desktop = fakeOverview(false);
+    leaveOverview(desktop);
+    check('overview: outside Scale nothing is hidden', desktop.hideCalls === 0);
+    const source = readText(`${appletDir}/applet.js`);
+    for (const method of WINDOW_OPENING_METHODS) {
+        const body = source.slice(source.indexOf(`    ${method}(`), source.indexOf('\n    }\n', source.indexOf(`    ${method}(`)));
+        check(`overview: ${method}() opens a window and leaves Scale`, body.includes('OverviewExit.leaveOverview(Main.overview)'));
+    }
+}
+
 testSummarySplit();
 testEnglishDates();
 testPanelText();
@@ -709,6 +739,7 @@ testEventCount();
 testSchema();
 testStylesheet();
 testContrast();
+testLeaveOverview();
 
 if (failures > 0) {
     printerr(`${failures} check(s) failed`);

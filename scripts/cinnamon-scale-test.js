@@ -404,7 +404,10 @@ function makeImports(monitorCount, primaryIndex) {
         ModifierType: { SHIFT_MASK: 1 << 0, CONTROL_MASK: 1 << 2, MOD1_MASK: 1 << 3, MOD4_MASK: 1 << 6, SUPER_MASK: 1 << 26 },
         ActorAlign: { CENTER: 1, END: 2 },
         ScrollDirection: { UP: 0, DOWN: 1, LEFT: 2, RIGHT: 3, SMOOTH: 4 },
-        EventType: { SCROLL: 1, KEY_PRESS: 2, KEY_RELEASE: 3 },
+        EventType: { SCROLL: 1, KEY_PRESS: 2, KEY_RELEASE: 3, BUTTON_PRESS: 4 },
+        // The event being handled, set by the tests that need it.
+        currentEvent: null,
+        get_current_event: () => Clutter.currentEvent,
         BinLayout: class {},
         Clone: FakeClone,
     };
@@ -1923,6 +1926,240 @@ function testDockClosePrompt() {
     check('prompt: destroy() also drops a prompt waiting for its idle', pending === 1 && idles().length === 0);
 }
 
+// The Escape guard shared by the dock menu and the applet menus: each step of a stroke.
+function testEscapeGuardSteps() {
+    const env = setUp();
+    const { stepEscapeGuard } = env.require('./escapeGuard');
+    const press = { isPress: true, isEscape: true };
+    const release = { isPress: false, isEscape: true };
+    const otherPress = { isPress: true, isEscape: false };
+    const otherRelease = { isPress: false, isEscape: false };
+    const same = (step, escapePressed, stop, done) =>
+        step.escapePressed === escapePressed && step.stop === stop && step.done === done;
+
+    check('escape guard: the press goes to the open menu and is remembered', same(stepEscapeGuard(false, press, true), true, false, false));
+    check('escape guard: after the menu closed on it, a repeated press is swallowed', same(stepEscapeGuard(true, press, false), true, true, false));
+    check('escape guard: the release is swallowed and ends the guard', same(stepEscapeGuard(true, release, false), true, true, true));
+    check('escape guard: an Escape the menu did not take goes on to Scale', same(stepEscapeGuard(false, release, false), false, false, false));
+    check('escape guard: another key pressed with the menu open forgets the Escape',
+        same(stepEscapeGuard(true, otherPress, true), false, false, false));
+    check('escape guard: another key pressed with the menu gone ends the guard',
+        same(stepEscapeGuard(true, otherPress, false), false, false, true));
+    check('escape guard: another key released changes nothing', same(stepEscapeGuard(true, otherRelease, false), true, false, false));
+}
+
+const CLOCK_BOX = { x: 830, y: 0, width: 260, height: 40 };
+const QUICK_SETTINGS_BOX = { x: 1700, y: 0, width: 120, height: 40 };
+
+// A running panel applet at @box: its menu is a FakePopupMenu with a grab, as an applet's
+// own PopupMenuManager gives it; on_applet_clicked() toggles it, as both applets do.
+function fakeMenuApplet(env, box) {
+    const actor = new FakeActor({ ...box });
+    const menu = new FakePopupMenu(actor, env.imports.gi.St.Side.TOP);
+    menu.toggle = () => (menu.isOpen ? menu.close() : menu.open());
+    new env.imports.ui.popupMenu.PopupMenuManager({ actor }).addMenu(menu);
+    const applet = { actor, menu, clicks: 0 };
+    applet.on_applet_clicked = () => {
+        applet.clicks++;
+        menu.toggle();
+    };
+    return applet;
+}
+
+// A press on the stage outside every zone while a menu is open: the applet's grab closes
+// the menu during the press, as PopupMenuManager._onEventCapture does.
+function pressClosesMenu(env, menu) {
+    env.Clutter.currentEvent = { type: () => env.Clutter.EventType.BUTTON_PRESS };
+    menu.close();
+    env.Clutter.currentEvent = null;
+}
+
+function zonesOf(env) {
+    const blocker = env.Main.overview._group.children.find(actor => actor.reactive && actor.height === 40);
+    return blocker ? blocker.children : [];
+}
+
+// Owner's choices "Menu par-dessus l'overview", "Calendrier + Quick Settings", "Comme
+// GNOME": zones over the clock and Quick Settings only, at their place; a click opens the
+// applet's own menu, a second closes it, the other zone switches; hover; nothing left.
+function testAppletZones() {
+    const env = setUp(2, 0);
+    const { isInsideBox, getZoneBox, isZoneClick } = env.require('./appletZones');
+    check('zones: an applet of the copied panel is inside it', isInsideBox(CLOCK_BOX, TOP_PANEL));
+    check('zones: an applet of the other screen\'s panel, or hidden (no size), is not',
+        !isInsideBox({ ...CLOCK_BOX, x: 2750 }, TOP_PANEL) && !isInsideBox({ ...CLOCK_BOX, width: 0 }, TOP_PANEL));
+    const zoneBox = getZoneBox({ x: 2750, y: 10, width: 260, height: 30 }, { x: 1920, y: 0 });
+    check('zones: a zone is placed relative to its parent', zoneBox.x === 830 && zoneBox.y === 10 && zoneBox.width === 260);
+    const clock = {};
+    const other = {};
+    check('zones: a press and release on the zone is a click', isZoneClick(true, null, clock));
+    check('zones: the release after a press that closed this zone\'s menu is no click (second click closes)',
+        !isZoneClick(false, clock, clock));
+    check('zones: the release after a press that closed the other menu opens this one', isZoneClick(false, other, clock));
+    check('zones: a release without any press (a drag from elsewhere) is no click', !isZoneClick(false, null, clock));
+
+    const extension = env.loadExtension();
+    extension.enable();
+    env.Main.panelManager.panels = [fakePanel(TOP_PANEL), fakePanel({ ...TOP_PANEL, x: 1920 }, 1)];
+    const calendar = fakeMenuApplet(env, CLOCK_BOX);
+    const quick = fakeMenuApplet(env, QUICK_SETTINGS_BOX);
+    const otherScreenClock = fakeMenuApplet(env, { ...CLOCK_BOX, x: 2750 });
+    const sound = fakeMenuApplet(env, { x: 1600, y: 0, width: 40, height: 40 });
+    env.Main.AppletManager.instances = {
+        'calendar@bgi': [calendar, otherScreenClock],
+        'quick-settings@bgi': [quick],
+        'sound@cinnamon.org': [sound],
+    };
+    const SCALE_MODALS = 1;
+    env.Main.modalCount = SCALE_MODALS;
+    const baseHandlers = stageHandlerCount();
+    const menuHandlers = applet => applet.menu._handlers.size;
+    const before = [menuHandlers(calendar), menuHandlers(quick)];
+
+    openScale(env);
+    let zones = zonesOf(env);
+    const zoneAt = box => zones.find(zone => zone.x === box.x && zone.width === box.width);
+    check('zones: one reactive zone over the clock and one over Quick Settings, none for other applets or screens',
+        zones.length === 2 && zones.every(zone => zone.reactive) && zoneAt(CLOCK_BOX) && zoneAt(QUICK_SETTINGS_BOX));
+    const clockZone = zoneAt(CLOCK_BOX);
+    const quickZone = zoneAt(QUICK_SETTINGS_BOX);
+
+    clickActor(clockZone);
+    check('zones: a left click calls the applet\'s own click handler, its menu opens with a grab above Scale',
+        calendar.clicks === 1 && calendar.menu.isOpen && env.Main.modalCount === SCALE_MODALS + 1);
+    check('zones: the Escape guard is armed while it is open', stageHandlerCount() === baseHandlers + 1);
+
+    pressClosesMenu(env, calendar.menu);
+    clockZone.emit('button-release-event', buttonEvent(BUTTON.PRIMARY));
+    check('zones: a second click on the clock closes its menu and opens nothing, Scale stays',
+        !calendar.menu.isOpen && calendar.clicks === 1 && env.Main.modalCount === SCALE_MODALS &&
+        env.Main.overview.hideCalls === 0);
+    check('zones: the guard goes once the menu closed by a click', stageHandlerCount() === baseHandlers);
+
+    clickActor(clockZone);
+    pressClosesMenu(env, calendar.menu);
+    quickZone.emit('button-release-event', buttonEvent(BUTTON.PRIMARY));
+    check('zones: a click on Quick Settings with the calendar open switches menus',
+        !calendar.menu.isOpen && quick.menu.isOpen && quick.clicks === 1 && env.Main.modalCount === SCALE_MODALS + 1);
+
+    pressClosesMenu(env, quick.menu);
+    zones[0].parent.emit('button-release-event', buttonEvent(BUTTON.PRIMARY));
+    quickZone.emit('button-press-event', buttonEvent(BUTTON.PRIMARY));
+    quickZone.emit('button-release-event', buttonEvent(BUTTON.PRIMARY));
+    check('zones: a click outside closes the menu; the next click opens it again',
+        quick.menu.isOpen && quick.clicks === 2);
+    quick.menu.close();
+
+    clickActor(clockZone, BUTTON.SECONDARY);
+    clickActor(clockZone, BUTTON.MIDDLE);
+    check('zones: right and middle clicks do nothing (the applets\' right click menus are out of scope)',
+        calendar.clicks === 2 && !calendar.menu.isOpen);
+    check('zones: every click on a zone stops there, none reaches Scale',
+        clockZone.emit('button-press-event', buttonEvent(BUTTON.PRIMARY)) === true &&
+        clockZone.emit('button-release-event', buttonEvent(BUTTON.PRIMARY)) === true);
+    calendar.menu.close();
+    check('zones: a release with no press does nothing',
+        quickZone.emit('button-release-event', buttonEvent(BUTTON.PRIMARY)) === true && !quick.menu.isOpen);
+
+    const hovered = applet => (applet.actor.pseudo_classes || []).includes('hover');
+    clockZone.emit('enter-event');
+    check('zones: the pointer over a zone gives the real applet its hover look', hovered(calendar) && !hovered(quick));
+    clockZone.emit('leave-event');
+    check('zones: leaving removes it', !hovered(calendar));
+    quickZone.emit('enter-event');
+    clickActor(quickZone);
+    quickZone.has_pointer = false;
+    pressClosesMenu(env, quick.menu);
+    check('zones: a leave missed under the menu\'s grab is caught when the menu closes', !hovered(quick));
+    quickZone.has_pointer = true;
+    clickActor(quickZone);
+    quick.menu.close();
+    check('zones: the pointer still on the zone when the menu closes keeps the look', hovered(quick));
+
+    env.Main.panelManager.panels[0].actor.opacity = 0;
+    closeScale(env);
+    check('zones: Scale closed: the zones go with the blocker at once, the hover look too',
+        clockZone.destroyed && quickZone.destroyed && !hovered(quick));
+    check('zones: no handler left on the applet menus, no guard on the stage',
+        menuHandlers(calendar) === before[0] && menuHandlers(quick) === before[1] && stageHandlerCount() === baseHandlers);
+    openScale(env);
+    zones = zonesOf(env);
+    check('zones: opening Scale again makes them again, one handler per menu',
+        zones.length === 2 && menuHandlers(calendar) === before[0] + 1 && menuHandlers(quick) === before[1] + 1);
+    clickActor(zones.find(zone => zone.x === CLOCK_BOX.x));
+    check('zones: the guard is armed again', stageHandlerCount() === baseHandlers + 1);
+    extension.disable();
+    // disable() also drops the extension's own wheel handler, counted in baseHandlers.
+    check('zones: disable() with a menu open removes zones, handlers and the guard',
+        zones.every(zone => zone.destroyed) && menuHandlers(calendar) === before[0] &&
+        menuHandlers(quick) === before[1] && stageHandlerCount() === baseHandlers - 1);
+    calendar.menu.close();
+
+    env.Main.panelManager.panels = [fakePanel(BOTTOM_PANEL)];
+    extension.enable();
+    openScale(env);
+    check('zones: no zone in the clock band fallback', clockBarsOf(env).length === 1 &&
+        clockBarsOf(env)[0].children.every(child => !child.reactive));
+    extension.disable();
+}
+
+// Escape with an applet menu open from Scale closes only the menu.
+function testAppletMenuEscape() {
+    const env = setUp();
+    const extension = env.loadExtension();
+    extension.enable();
+    env.Main.panelManager.panels = [fakePanel(TOP_PANEL)];
+    const calendar = fakeMenuApplet(env, CLOCK_BOX);
+    env.Main.AppletManager.instances = { 'calendar@bgi': [calendar] };
+    const baseHandlers = stageHandlerCount();
+    openScale(env);
+    clickActor(zonesOf(env)[0]);
+
+    const pressStopped = global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, true));
+    calendar.menu.close();
+    const releaseStopped = global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, false));
+    check('escape: the press goes to the menu, which closes; the release does not reach Scale',
+        !pressStopped && releaseStopped && !calendar.menu.isOpen && env.Main.overview.hideCalls === 0);
+    check('escape: the guard is gone after the release', stageHandlerCount() === baseHandlers);
+    check('escape: a second Escape goes on to Scale',
+        global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, false)) === false);
+    extension.disable();
+}
+
+// Super closes an applet menu opened from Scale, then Scale; every other case unchanged.
+function testSuperAction() {
+    const env = setUp();
+    const { getSuperAction, SuperAction } = env.require('./superKey');
+    const state = changes => ({ expoVisible: false, scaleOnlyModal: false, nothingModal: false, msSinceHide: 1000,
+        appletMenuAboveScale: false, ...changes });
+
+    check('super: Scale alone closes', getSuperAction(state({ scaleOnlyModal: true })) === SuperAction.HIDE);
+    check('super: nothing open opens Scale', getSuperAction(state({ nothingModal: true })) === SuperAction.SHOW);
+    check('super: not again within the reopen guard',
+        getSuperAction(state({ nothingModal: true, msSinceHide: 100 })) === SuperAction.NONE);
+    check('super: Expo is left to Cinnamon', getSuperAction(state({ expoVisible: true, appletMenuAboveScale: true })) === SuperAction.NONE);
+    check('super: an applet menu above Scale closes, then Scale',
+        getSuperAction(state({ appletMenuAboveScale: true })) === SuperAction.CLOSE_MENU_AND_HIDE);
+    check('super: the dock menu, a dialog or a drag above Scale: nothing', getSuperAction(state()) === SuperAction.NONE);
+
+    const superKey = env.require('./superKey');
+    const calendar = fakeMenuApplet(env, CLOCK_BOX);
+    env.Main.AppletManager.instances = { 'calendar@bgi': [calendar] };
+    env.Main.expo = { visible: false };
+    env.Main.overview.visible = true;
+    env.Main.modalCount = 1;
+    calendar.menu.open();
+    superKey.toggleScale();
+    check('super: through toggleScale, the open applet menu closes and Scale hides',
+        !calendar.menu.isOpen && env.Main.overview.hideCalls === 1 && env.Main.modalCount === 1);
+
+    env.Main.overview.visible = true;
+    env.Main.modalCount = 3;
+    calendar.menu.open();
+    superKey.toggleScale();
+    check('super: an applet menu with a dialog above: nothing', calendar.menu.isOpen && env.Main.overview.hideCalls === 1);
+}
+
 testPanelChoice();
 testPanelCopy();
 testPanelFallbacks();
@@ -1945,6 +2182,10 @@ testDockMenuPosition();
 testDockMenuLifecycle();
 testDockMenuThroughDock();
 testDockClosePrompt();
+testEscapeGuardSteps();
+testAppletZones();
+testAppletMenuEscape();
+testSuperAction();
 
 if (failures > 0) {
     print(`${failures} failure(s)`);

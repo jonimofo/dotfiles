@@ -4,7 +4,8 @@
 # a fast drop, dock icon size at 2x display scaling, no bar left after a failing constructor,
 # the fit-to-width rule, the top panel's copy (its place, the fallbacks, its lifecycle),
 # a thumbnail click that enters its workspace and closes Scale, a thumbnail drag that
-# reorders the workspaces, and the dock icon menu (entries, place, lifecycle, Close). Runs
+# reorders the workspaces, the dock icon menu (entries, place, lifecycle, Close), the shared
+# Escape guard, the clock and Quick Settings zones of the panel copy, and Super. Runs
 # on fake actors and a fake overview, no running Cinnamon is touched.
 # Usage: scripts/cinnamon-scale-test.sh (from any directory). Needs gjs.
 set -euo pipefail

@@ -3,6 +3,7 @@ const St = imports.gi.St;
 const Mainloop = imports.mainloop;
 const Main = imports.ui.main;
 const UiHelpers = require('./uiHelpers');
+const AppletZones = require('./appletZones');
 
 // Panel clocks the fallback band shows, first found first used.
 const PANEL_CLOCK_UUIDS = ['calendar@bgi', 'calendar@cinnamon.org'];
@@ -86,22 +87,25 @@ function destroyReleasedCopies() {
 // A live copy of the whole top panel at its pixels, above Scale's group and at full opacity:
 // Scale fades the real panel out and back in above it, so the top of the screen never
 // changes. It takes no input; the click blocker under it, as high as the panel, swallows
-// the clicks so none reaches Scale's background.
+// the clicks so none reaches Scale's background, except on the zones of the applets whose
+// menu opens from Scale (appletZones.js).
 var PanelCopy = class PanelCopy {
     constructor(monitor, panel) {
         this._panelActor = panel.actor;
         this._opacityId = 0;
         this._timeoutId = 0;
+        this._zones = null;
         this._copy = new Clutter.Clone({ source: panel.actor, x: panel.box.x, y: panel.box.y,
             width: panel.box.width, height: panel.box.height });
         this.actor = new St.Widget({ reactive: true, x: monitor.x, y: monitor.y, width: monitor.width });
         this.actor.set_height(panel.box.y + panel.box.height - monitor.y);
         UiHelpers.swallowClicks(this.actor);
 
-        UiHelpers.destroyOnFailure(this, () => this._show());
+        UiHelpers.destroyOnFailure(this, () => this._show(monitor, panel.box));
     }
 
-    _show() {
+    _show(monitor, panelBox) {
+        this._zones = new AppletZones.AppletZones(this.actor, monitor, panelBox, boxOf);
         Main.overview._group.insert_child_below(this.actor, Main.overview._coverPane);
         global.overlay_group.add_actor(this._copy);
     }
@@ -148,6 +152,10 @@ var PanelCopy = class PanelCopy {
     }
 
     _destroyBlocker() {
+        if (this._zones) {
+            this._zones.destroy();
+            this._zones = null;
+        }
         if (this.actor) {
             this.actor.destroy();
             this.actor = null;

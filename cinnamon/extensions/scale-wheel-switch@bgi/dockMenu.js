@@ -1,8 +1,8 @@
 const Cinnamon = imports.gi.Cinnamon;
-const Clutter = imports.gi.Clutter;
 const St = imports.gi.St;
 const Main = imports.ui.main;
 const PopupMenu = imports.ui.popupMenu;
+const EscapeGuard = require('./escapeGuard');
 
 // English in every locale, not passed through _(): Cinnamon translates "Close" but not the
 // other two, and the menu would mix languages.
@@ -56,11 +56,6 @@ var DockIconMenu = class DockIconMenu extends PopupMenu.PopupMenu {
     }
 };
 
-function isKeyEvent(event) {
-    const type = event.type();
-    return type === Clutter.EventType.KEY_PRESS || type === Clutter.EventType.KEY_RELEASE;
-}
-
 // The dock's menu, one open at a time. Cinnamon's menu manager takes a modal grab on top of
 // Scale's: a click outside the menu closes it and goes no further, Escape closes it, and
 // the key focus goes back to Scale when it closes. The menu is destroyed each time it
@@ -71,8 +66,7 @@ var DockMenu = class DockMenu {
         this._area = area;
         this._menu = null;
         this._pendingAction = null;
-        this._escapeGuardId = 0;
-        this._escapePressed = false;
+        this._escapeGuard = new EscapeGuard.EscapeGuard(() => this._menu !== null);
         this._tooltip = null;
     }
 
@@ -111,7 +105,7 @@ var DockMenu = class DockMenu {
         });
         this._menu = menu;
         this._hideTooltip(tooltip);
-        this._connectEscapeGuard();
+        this._escapeGuard.arm();
         menu.open(true);
     }
 
@@ -127,8 +121,7 @@ var DockMenu = class DockMenu {
 
         this._menu = null;
         this._restoreTooltip();
-        if (!this._escapePressed)
-            this._disconnectEscapeGuard();
+        this._escapeGuard.menuClosed();
         menu.destroy();
         const action = this._pendingAction;
         this._pendingAction = null;
@@ -150,48 +143,6 @@ var DockMenu = class DockMenu {
         this._tooltip = null;
     }
 
-    // The menu closes on Escape's press; the release would then reach Scale, which closes
-    // on an Escape release. The rest of that key stroke is swallowed.
-    _connectEscapeGuard() {
-        this._escapePressed = false;
-        if (!this._escapeGuardId)
-            this._escapeGuardId = global.stage.connect('captured-event', (actor, event) => this._onCapturedKey(event));
-    }
-
-    _onCapturedKey(event) {
-        if (!isKeyEvent(event))
-            return Clutter.EVENT_PROPAGATE;
-
-        const isPress = event.type() === Clutter.EventType.KEY_PRESS;
-        if (event.get_key_symbol() !== Clutter.KEY_Escape) {
-            if (isPress && !this._menu)
-                this._disconnectEscapeGuard();
-            else if (isPress)
-                this._escapePressed = false;
-            return Clutter.EVENT_PROPAGATE;
-        }
-        // The open menu takes the press and closes.
-        if (this._menu) {
-            if (isPress)
-                this._escapePressed = true;
-            return Clutter.EVENT_PROPAGATE;
-        }
-        if (!this._escapePressed)
-            return Clutter.EVENT_PROPAGATE;
-        // A repeated press is part of the same stroke; the release ends it.
-        if (!isPress)
-            this._disconnectEscapeGuard();
-        return Clutter.EVENT_STOP;
-    }
-
-    _disconnectEscapeGuard() {
-        this._escapePressed = false;
-        if (this._escapeGuardId) {
-            global.stage.disconnect(this._escapeGuardId);
-            this._escapeGuardId = 0;
-        }
-    }
-
     destroy() {
         if (this._menu) {
             const menu = this._menu;
@@ -201,6 +152,6 @@ var DockMenu = class DockMenu {
         }
         this._restoreTooltip();
         this._pendingAction = null;
-        this._disconnectEscapeGuard();
+        this._escapeGuard.disarm();
     }
 };

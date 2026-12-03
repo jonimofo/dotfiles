@@ -6,7 +6,8 @@
 # after every exit), a thumbnail click that enters its workspace and closes Scale, a
 # thumbnail drag that reorders the workspaces, the dock icon menu (entries, place,
 # lifecycle, Close), the shared Escape guard, the kept panel's menus (Escape, the Menu
-# applet closing Scale, the wheel), and Super. Runs
+# applet closing Scale, the wheel), the tray icon clicks sent to the app once Scale has
+# closed, and Super. Runs
 # on fake actors and a fake overview, no running Cinnamon is touched.
 # Usage: scripts/cinnamon-scale-test.sh (from any directory). Needs gjs.
 set -euo pipefail

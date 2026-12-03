@@ -273,9 +273,10 @@ class QuickSettingsApplet extends Applet.Applet {
             VpnModel.panelName(country, active ? active.id : null));
     }
 
-    // A settings page or wizard: a new window.
+    // A settings page or wizard: a new window. The menu closes without its fade, so the
+    // screenshot tool never captures it.
     _openSettings(argv) {
-        this.menu.close();
+        this.menu.close(false);
         Util.spawn(argv);
         OverviewExit.leaveOverview(Main.overview);
     }

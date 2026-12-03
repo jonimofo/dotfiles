@@ -675,6 +675,7 @@ scripts/cinnamon-hot-corner-test.sh     # scale-wheel-switch hot corners over fu
 scripts/cinnamon-scale-test.sh          # scale-wheel-switch search, clicks, drop highlights, dock sizes, dock menu, kept panel and its menus, tray clicks, thumbnail click, workspace reorder, on fakes
 scripts/cinnamon-quick-settings-test.sh # applet logic, no real setting or device touched
 scripts/cinnamon-calendar-test.sh       # calendar@bgi texts, time zones, tick clock, day marker, stylesheet rules
+scripts/cinnamon-applet-copies-test.sh  # files copied into several applets (overviewExit.js) stay identical
 ```
 
 Prerequisites: `node` and `jq` for the check, `gjs` with the libnm and Cvc typelibs for the

@@ -227,7 +227,7 @@ class FakeDraggable extends FakeSignals {
 // Only Clutter.Actor makes this kind: the search's click blockers.
 class FakeClutterActor extends FakeActor {}
 
-// Clutter.Clone: the overview's copy of the top panel, or of the panel clock in the band.
+// Clutter.Clone: the overview's copy of the panel clock in the band.
 class FakeClone extends FakeActor {}
 
 class FakeEntry extends FakeActor {
@@ -1038,6 +1038,38 @@ function testPanelKept() {
     closeScale(env);
     extension.disable();
     check('kept: disable() after Scale closed leaves the panel as stock', isStockShown(panel));
+}
+
+// Audit L3: the kept panel removed while Scale is open. Its actor is disposed: the space
+// drops it, the wheel check and disable() call nothing on it.
+function testPanelRemovedInScale() {
+    const env = setUp();
+    const { PanelSpace, isOnShownPanel } = env.require('./topRow');
+    const destroyHandlers = actor => [...actor._handlers.values()].filter(h => h.name === 'destroy').length;
+    env.Main.overview.visible = true;
+    env.Main.overview._hideInProgress = false;
+
+    const panel = fakePanel(TOP_PANEL);
+    const space = new PanelSpace(env.monitors[0], { panel, box: TOP_PANEL });
+    const inside = new FakeActor({ name: 'applet' });
+    panel.actor.add_actor(inside);
+    check('removed: before removal an actor of the panel counts as on it', isOnShownPanel(inside));
+    panel.actor.destroy();
+    panel.actor.emit('destroy');
+    panel.actor.contains = () => {
+        throw new Error('contains() on a disposed panel');
+    };
+    check('removed: the wheel check no longer touches the disposed panel',
+        !throws(() => isOnShownPanel(inside)) && !isOnShownPanel(inside));
+    const disables = panel.disableCalls;
+    check('removed: destroy() with Scale open calls nothing on the removed panel',
+        !throws(() => space.destroy()) && panel.disableCalls === disables);
+    check('removed: the destroy handler is disconnected', destroyHandlers(panel.actor) === 0);
+
+    const kept = fakePanel(TOP_PANEL);
+    new PanelSpace(env.monitors[0], { panel: kept, box: TOP_PANEL }).release();
+    check('removed: a normal release also disconnects the destroy handler, and still hides the panel as Scale left it',
+        destroyHandlers(kept.actor) === 0 && kept.disableCalls === 1);
 }
 
 // The extension's own step failing while Scale opens: the panel goes back to how Scale
@@ -2365,6 +2397,7 @@ function testTrayClicks() {
 testPanelChoice();
 testPanelKept();
 testPanelKeptFailure();
+testPanelRemovedInScale();
 testPanelFallbacks();
 testThumbnailClickEntersWorkspace();
 testWheelKeepsScaleOpen();

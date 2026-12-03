@@ -1,4 +1,4 @@
-Status: VALIDATED
+Status: DONE
 
 # Cinnamon Scale: open the calendar and Quick Settings menus from the overview
 

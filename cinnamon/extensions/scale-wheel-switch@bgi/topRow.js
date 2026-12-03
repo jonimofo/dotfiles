@@ -98,6 +98,9 @@ function isOnShownPanel(actor) {
 var PanelSpace = class PanelSpace {
     constructor(monitor, topPanel) {
         this._panel = topPanel.panel;
+        // A panel removed while Scale is open (panel deleted, monitor change): its actor is
+        // disposed, so nothing is called on it afterwards.
+        this._panelDestroyId = this._panel.actor.connect('destroy', () => this._dropPanel());
         this._menus = null;
         this._trayClicks = null;
         this._isPanelEnabled = false;
@@ -126,7 +129,15 @@ var PanelSpace = class PanelSpace {
     }
 
     contains(actor) {
-        return Boolean(actor) && this._panel.actor.contains(actor);
+        return Boolean(actor) && this._panel !== null && this._panel.actor.contains(actor);
+    }
+
+    _dropPanel() {
+        if (this._panel === null)
+            return;
+        this._panel.actor.disconnect(this._panelDestroyId);
+        this._panel = null;
+        this._isPanelEnabled = false;
     }
 
     // Scale has closed, or the extension stops. While Scale still hides the panels (a
@@ -142,7 +153,7 @@ var PanelSpace = class PanelSpace {
             shownSpace = null;
         if (this._isPanelEnabled && isScaleHidingPanels(Main.overview))
             this._panel.disable();
-        this._isPanelEnabled = false;
+        this._dropPanel();
         if (this._menus) {
             this._menus.destroy();
             this._menus = null;

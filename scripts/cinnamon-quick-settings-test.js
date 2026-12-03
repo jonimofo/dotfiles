@@ -3374,6 +3374,10 @@ function testLeaveOverview() {
     for (const method of WINDOW_OPENING_METHODS) {
         const body = source.slice(source.indexOf(`    ${method}(`), source.indexOf('\n    }\n', source.indexOf(`    ${method}(`)));
         check(`overview: ${method}() opens a window and leaves Scale`, body.includes('OverviewExit.leaveOverview(Main.overview)'));
+        // Audit L2: an animated close lets the screenshot tool capture the fading menu.
+        check(`overview: ${method}() closes the menu without its fade, before leaving Scale`,
+            body.includes('this.menu.close(false);') &&
+            body.indexOf('this.menu.close(false);') < body.indexOf('OverviewExit.leaveOverview(Main.overview)'));
     }
 }
 

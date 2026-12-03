@@ -76,3 +76,78 @@ Outside Scale nothing changes.
 ## Out of scope
 
 Other applets of the panel, the `ClockBand` fallback, right click menus of the applets.
+
+## Follow-up, 2026-12-03: every block of the panel takes clicks
+
+User, after the live checks of the first round passed ("ok"): "je veux pouvoir cliquer sur
+tous les éléments (tous les blocs), pas que sur certains". The panel also holds
+`menu@cinnamon.org`, `grouped-window-list@cinnamon.org` and `xapp-status@cinnamon.org`.
+
+### Behaviour
+
+In Scale the top panel behaves as outside Scale, for every applet: left, middle and right
+click, hover look, tooltips, window list previews, tray icons. The table above still holds
+for every panel menu, with two changes:
+
+| Gesture, with Scale open | Result |
+|---|---|
+| Click on another applet while a menu is open | As on the panel outside Scale: the first click closes the open menu |
+| Click on a window of the window list | Scale closes on that window |
+| An app started from the Menu applet | The menu closes and Scale closes |
+
+### Design
+
+- The real top panel of the primary monitor stays shown and active while Scale is open,
+  above Scale, instead of a copy with hit zones. Per-applet zones cannot cover the window
+  list and the tray: their buttons are child actors with their own press, release and hover
+  handlers. `2026-11-17-cinnamon-scale-clock.md` dropped this option because the whole panel
+  would take clicks; that is now the goal.
+- The zones (`appletZones.js`) and the uuid list go. What stays: the shared Escape guard,
+  Super closing a panel menu with Scale, the applets' `overviewExit.js`.
+- Super and Escape apply to any menu of that panel, not to two uuids.
+- The other panels (other monitors, bottom) stay hidden by Scale as today. The `ClockBand`
+  fallback is unchanged.
+- No flicker of the top row when Scale opens or closes, as today.
+
+### To prove on the live desktop (user)
+
+1. Each of the five applets takes its clicks in Scale; the separator does nothing.
+2. Super and Escape with the Menu applet's menu open.
+3. No flicker of the panel when Scale opens and closes.
+4. Outside Scale the panel is as before, after several openings.
+
+### How it is built
+
+- No Cinnamon method is patched. Scale calls `disablePanels()` and emits `showing` in the
+  same call (`overview.js`), before any frame. The `showing` handler (`topRow.js`,
+  `PanelSpace`) calls the kept panel's own `Panel.enable()`: its ease to 255 replaces the
+  fade-out, whose `onComplete` (`actor.hide()`) never runs. Scale's `enablePanels()` at
+  closing finds the panel as it finds every other one, so after Scale its state
+  (`_disabled`, opacity, visibility) is the stock one. When the extension stops or fails
+  while Scale still hides the panels, `Panel.disable()` hides it again as Scale left it.
+- The panel copy (`PanelCopy`) and its wait for the panel's fade-in go: the panel never
+  fades. A click blocker as high as the panel stays in Scale's group under it: it keeps the
+  space Scale reserves at the top and swallows clicks that miss the panel.
+- A menu of that panel is one of `global.menuStack` (every open `PopupMenu`) whose
+  `getPanel()` is the kept panel's actor, as Cinnamon's own `Panel._panelHasOpenMenus()`
+  tells. The dock menu, dialogs and other panels' menus are not. Super closes such a menu
+  and Scale only when it is the one grab above Scale (`Main.modalCount` 2).
+- Escape: the shared guard stays armed on the stage while Scale is open (`keepArmed`),
+  since any applet may open a menu.
+- Menu applet (`panelMenus.js`): when its menu closes during a release on one of its
+  entries, or during Return, keypad Enter or space, Scale closes. A click outside, on the
+  applet, or Escape closes only the menu. Its context menu entries count as entries too.
+- The wheel over the kept panel goes to the panel (volume, window list), not to the
+  workspace switch.
+
+### Window list and tray under Scale (from Cinnamon 6.4's sources)
+
+- Click on a window button: `Main.activateWindow`, which closes Scale. On the focused
+  window's button: `minimize()`, Scale stays (as outside Scale).
+- Hover previews: a `PopupMenu` added to `Main.uiGroup`, above Scale; a click on a
+  preview activates its window, Scale closes.
+- Right click menu: its own `PopupMenuManager` grab; Super and Escape as for any panel
+  menu. Its entries (close, move to a workspace) keep Scale open.
+- Tray (`xapp-status`): the click goes to the app over D-Bus; the app draws its own menu
+  or window. Scale holds the pointer and keyboard grab meanwhile: whether that menu shows
+  and takes input is for the live check.

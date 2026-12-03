@@ -1,9 +1,8 @@
 const Clutter = imports.gi.Clutter;
 const St = imports.gi.St;
-const Mainloop = imports.mainloop;
 const Main = imports.ui.main;
 const UiHelpers = require('./uiHelpers');
-const AppletZones = require('./appletZones');
+const PanelMenus = require('./panelMenus');
 
 // Panel clocks the fallback band shows, first found first used.
 const PANEL_CLOCK_UUIDS = ['calendar@bgi', 'calendar@cinnamon.org'];
@@ -11,12 +10,9 @@ const CLOCK_BAND_STYLE_CLASS = 'scale-clock-bar';
 // Stage coordinates carry float noise (a panel at y 0.000122, 29.999878 high): snapped to
 // the hundredth of a pixel, so a panel on the edge compares equal to the monitor's edge.
 const STAGE_SNAP = 100;
-// After Scale closes, the copy goes once the real panel is fully shown again (its fade-in
-// lasts 0.2 s), or after this delay whatever happens.
-const RELEASE_TIMEOUT_MS = 1000;
 
-// Copies whose Scale has closed, waiting for their panel to be fully shown.
-const releasedCopies = new Set();
+// The PanelSpace of the Scale view open now, or null.
+let shownSpace = null;
 
 // Stage box {x, y, width, height} of @actor, snapped.
 function boxOf(actor) {
@@ -36,21 +32,22 @@ function isOnTopEdge(box, monitor) {
     return box.y === monitor.y && box.x >= monitor.x && box.x + box.width <= monitor.x + monitor.width;
 }
 
-// The first of @panels ({actor, box, isHideable}) on @monitor's top edge that never hides,
-// or null. An autohide panel is copied neither: Cinnamon hides it while the pointer is away,
-// and the copy would become an empty band.
+// The first of @panels ({panel, box, isHideable}) on @monitor's top edge that never hides,
+// or null. An autohide panel is kept hidden in Scale: Cinnamon hides it while the pointer
+// is away, and Scale's top would turn into an empty band.
 function findTopPanel(panels, monitor) {
     return panels.find(panel => !panel.isHideable && isOnTopEdge(panel.box, monitor)) || null;
 }
 
-// The real panel is back once it is shown at full opacity.
-function isPanelShown(actor) {
-    return actor.visible && actor.opacity >= UiHelpers.OPAQUE;
+// Whether Scale hides the panels now: open, and not yet closing. Cinnamon gives them back
+// (enablePanels()) as Scale starts to close, before 'hidden'.
+function isScaleHidingPanels(overview) {
+    return overview.visible && !overview._hideInProgress;
 }
 
 function primaryPanels() {
     return Main.panelManager.getPanelsInMonitor(Main.layoutManager.primaryIndex)
-        .map(panel => ({ actor: panel.actor, box: boxOf(panel.actor), isHideable: panel.isHideable() }));
+        .map(panel => ({ panel, box: boxOf(panel.actor), isHideable: panel.isHideable() }));
 }
 
 // The running panel clock applets' actors.
@@ -65,96 +62,87 @@ function findPanelClockActors() {
     return actors;
 }
 
-// The top row of the primary monitor in Scale, which hides the panels: a PanelCopy of the top
-// panel at its place, or, without a top panel that stays shown, a ClockBand with a copy of
-// the panel clock centred. Null with neither. Both offer getHeight() and release().
+// The top row of the primary monitor in Scale, which hides the panels: the real top panel
+// kept shown and active (PanelSpace), or, without a top panel that stays shown, a
+// ClockBand with a copy of the panel clock centred. Null with neither. Both offer
+// getHeight() and release().
 function createTopRow() {
     const monitor = Main.layoutManager.primaryMonitor;
     const topPanel = findTopPanel(primaryPanels(), monitor);
     if (topPanel)
-        return new PanelCopy(monitor, topPanel);
+        return new PanelSpace(monitor, topPanel);
 
     const [clockActor] = findPanelClockActors();
     return clockActor ? new ClockBand(monitor, clockActor) : null;
 }
 
-// Removes the copies still waiting for their panel: Scale opening again, disable().
-function destroyReleasedCopies() {
-    for (const copy of [...releasedCopies])
-        copy.destroy();
+// The menu of the kept panel open now, or null: Scale is closed or has no kept panel.
+function findOpenPanelMenu() {
+    return shownSpace ? shownSpace.findOpenMenu() : null;
 }
 
-// A live copy of the whole top panel at its pixels, above Scale's group and at full opacity:
-// Scale fades the real panel out and back in above it, so the top of the screen never
-// changes. It takes no input; the click blocker under it, as high as the panel, swallows
-// the clicks so none reaches Scale's background, except on the zones of the applets whose
-// menu opens from Scale (appletZones.js).
-var PanelCopy = class PanelCopy {
-    constructor(monitor, panel) {
-        this._panelActor = panel.actor;
-        this._opacityId = 0;
-        this._timeoutId = 0;
-        this._zones = null;
-        this._copy = new Clutter.Clone({ source: panel.actor, x: panel.box.x, y: panel.box.y,
-            width: panel.box.width, height: panel.box.height });
+// Whether @actor is part of the panel kept shown in Scale.
+function isOnShownPanel(actor) {
+    return shownSpace !== null && shownSpace.contains(actor);
+}
+
+// Scale's space for the top panel, which stays shown and active above Scale. Scale's
+// disablePanels() has just started the panel's fade-out when 'showing' is emitted, in the
+// same call, before any frame: Panel.enable() replaces that ease, whose onComplete (the
+// hide) never runs, so the panel never fades. The panels sit in Main.uiGroup above
+// global.overlay_group, Scale's group: the panel stays on top and takes the pointer, as
+// Scale's modal grab is global, not tied to an actor. A click blocker as high as the
+// panel, in Scale's group under it, reserves the space and swallows the clicks that miss
+// the panel, so none reaches Scale's background.
+var PanelSpace = class PanelSpace {
+    constructor(monitor, topPanel) {
+        this._panel = topPanel.panel;
+        this._menus = null;
+        this._isPanelEnabled = false;
         this.actor = new St.Widget({ reactive: true, x: monitor.x, y: monitor.y, width: monitor.width });
-        this.actor.set_height(panel.box.y + panel.box.height - monitor.y);
+        this.actor.set_height(topPanel.box.y + topPanel.box.height - monitor.y);
         UiHelpers.swallowClicks(this.actor);
 
-        UiHelpers.destroyOnFailure(this, () => this._show(monitor, panel.box));
+        UiHelpers.destroyOnFailure(this, () => this._show());
     }
 
-    _show(monitor, panelBox) {
-        this._zones = new AppletZones.AppletZones(this.actor, monitor, panelBox, boxOf);
+    _show() {
         Main.overview._group.insert_child_below(this.actor, Main.overview._coverPane);
-        global.overlay_group.add_actor(this._copy);
+        this._menus = new PanelMenus.PanelMenus(this._panel.actor);
+        this._isPanelEnabled = true;
+        this._panel.enable();
+        shownSpace = this;
     }
 
     getHeight() {
         return UiHelpers.getNaturalHeight(this.actor);
     }
 
-    // Scale has closed: the copy stays until the real panel is fully shown again.
-    release() {
-        this._destroyBlocker();
-        if (isPanelShown(this._panelActor)) {
-            this.destroy();
-            return;
-        }
+    findOpenMenu() {
+        return this._menus ? this._menus.findOpenMenu() : null;
+    }
 
-        releasedCopies.add(this);
-        this._opacityId = this._panelActor.connect('notify::opacity', () => {
-            if (isPanelShown(this._panelActor))
-                this.destroy();
-        });
-        this._timeoutId = Mainloop.timeout_add(RELEASE_TIMEOUT_MS, () => {
-            this._timeoutId = 0;
-            this.destroy();
-            return false;
-        });
+    contains(actor) {
+        return Boolean(actor) && this._panel.actor.contains(actor);
+    }
+
+    // Scale has closed, or the extension stops. While Scale still hides the panels (a
+    // failure while opening, disable() with Scale open), the panel is hidden again as
+    // Scale's disablePanels() left it; once Scale closes, its enablePanels() has already
+    // given it back.
+    release() {
+        this.destroy();
     }
 
     destroy() {
-        releasedCopies.delete(this);
-        if (this._opacityId) {
-            this._panelActor.disconnect(this._opacityId);
-            this._opacityId = 0;
-        }
-        if (this._timeoutId) {
-            Mainloop.source_remove(this._timeoutId);
-            this._timeoutId = 0;
-        }
-        if (this._copy) {
-            this._copy.destroy();
-            this._copy = null;
-        }
-        this._destroyBlocker();
-    }
-
-    _destroyBlocker() {
-        if (this._zones) {
-            this._zones.destroy();
-            this._zones = null;
+        if (shownSpace === this)
+            shownSpace = null;
+        if (this._isPanelEnabled && isScaleHidingPanels(Main.overview))
+            this._panel.disable();
+        this._isPanelEnabled = false;
+        if (this._menus) {
+            this._menus.destroy();
+            this._menus = null;
         }
         if (this.actor) {
             this.actor.destroy();

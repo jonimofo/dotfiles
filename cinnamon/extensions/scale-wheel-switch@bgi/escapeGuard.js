@@ -28,9 +28,11 @@ function isKeyEvent(event) {
 // which closes on an Escape release. The guard swallows the rest of that key stroke, so
 // Escape closes only the menu.
 var EscapeGuard = class EscapeGuard {
-    // @isMenuOpen(): whether the guarded menu is open.
-    constructor(isMenuOpen) {
+    // @isMenuOpen(): whether the guarded menu is open. @keepArmed: the guard stays on the
+    // stage once a stroke is over, for menus it is not told about (any menu of a panel).
+    constructor(isMenuOpen, keepArmed = false) {
         this._isMenuOpen = isMenuOpen;
+        this._keepArmed = keepArmed;
         this._id = 0;
         this._escapePressed = false;
     }
@@ -58,7 +60,9 @@ var EscapeGuard = class EscapeGuard {
         };
         const step = stepEscapeGuard(this._escapePressed, key, this._isMenuOpen());
         this._escapePressed = step.escapePressed;
-        if (step.done)
+        if (step.done && this._keepArmed)
+            this._escapePressed = false;
+        else if (step.done)
             this.disarm();
         return step.stop ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
     }

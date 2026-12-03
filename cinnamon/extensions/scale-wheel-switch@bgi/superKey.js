@@ -1,6 +1,6 @@
 const Main = imports.ui.main;
 const UiHelpers = require('./uiHelpers');
-const AppletZones = require('./appletZones');
+const TopRow = require('./topRow');
 
 const HOTKEY_NAME = 'scale-wheel-switch-toggle-scale';
 // Cinnamon keybinding string: two bindings separated by '::'. A bare modifier fires when
@@ -9,8 +9,8 @@ const HOTKEY_BINDINGS = 'Super_L::Super_R';
 // Scale closes itself when Super is released: a second trigger from the same tap
 // must not open it again.
 const REOPEN_GUARD_MS = 300;
-// Scale's grab plus the grab of an applet menu opened from its panel copy.
-const MODALS_WITH_APPLET_MENU = 2;
+// Scale's grab plus the grab of a menu opened from the panel kept in Scale.
+const MODALS_WITH_PANEL_MENU = 2;
 
 let hidingId = 0;
 let lastHideTime = 0;
@@ -23,16 +23,16 @@ var SuperAction = {
     CLOSE_MENU_AND_HIDE: 'close-menu-and-hide',
 };
 
-// @state: {expoVisible, scaleOnlyModal, nothingModal, msSinceHide, appletMenuAboveScale}.
-// An applet menu opened from Scale's panel copy is the only grab Super goes through: it
-// closes with Scale, as in GNOME. Any other menu, dialog or drag keeps Super off.
+// @state: {expoVisible, scaleOnlyModal, nothingModal, msSinceHide, panelMenuAboveScale}.
+// A menu opened from the panel kept in Scale (topRow.js) is the only grab Super goes
+// through: it closes with Scale, as in GNOME. Any other menu, dialog or drag keeps Super off.
 function getSuperAction(state) {
     // Expo closes itself on Super (Main._stageEventHandler).
     if (state.expoVisible)
         return SuperAction.NONE;
     if (state.scaleOnlyModal)
         return SuperAction.HIDE;
-    if (state.appletMenuAboveScale)
+    if (state.panelMenuAboveScale)
         return SuperAction.CLOSE_MENU_AND_HIDE;
     if (state.nothingModal && state.msSinceHide >= REOPEN_GUARD_MS)
         return SuperAction.SHOW;
@@ -40,13 +40,13 @@ function getSuperAction(state) {
 }
 
 function toggleScale() {
-    const openMenu = AppletZones.findOpenAppletMenu();
+    const openMenu = TopRow.findOpenPanelMenu();
     const action = getSuperAction({
         expoVisible: Main.expo.visible,
         scaleOnlyModal: UiHelpers.isScaleTheOnlyModal(),
         nothingModal: UiHelpers.isNothingModal(),
         msSinceHide: Date.now() - lastHideTime,
-        appletMenuAboveScale: Main.overview.visible && Main.modalCount === MODALS_WITH_APPLET_MENU && openMenu !== null,
+        panelMenuAboveScale: Main.overview.visible && Main.modalCount === MODALS_WITH_PANEL_MENU && openMenu !== null,
     });
     if (action === SuperAction.CLOSE_MENU_AND_HIDE)
         openMenu.close(false);

@@ -2121,7 +2121,8 @@ function testPanelMenuEscape() {
     const windowList = fakePanelApplet(env, panel, CLOCK_BOX);
     const baseHandlers = stageHandlerCount();
     openScale(env);
-    check('escape: the guard is on the stage while Scale is open', stageHandlerCount() === baseHandlers + 1);
+    // The guard and the tray clicks' watcher.
+    check('escape: the guard is on the stage while Scale is open', stageHandlerCount() === baseHandlers + 2);
 
     windowList.menu.open();
     const pressStopped = global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, true));
@@ -2138,7 +2139,7 @@ function testPanelMenuEscape() {
     windowList.menu.close();
     check('escape: the guard still works for the next menu',
         global.stage.emit('captured-event', keyStroke(env, ESCAPE_KEY, false)) === true);
-    check('escape: the guard stays armed between strokes', stageHandlerCount() === baseHandlers + 1);
+    check('escape: the guard stays armed between strokes', stageHandlerCount() === baseHandlers + 2);
 
     const dockMenu = new FakePopupMenu(new FakeActor(), env.imports.gi.St.Side.BOTTOM);
     dockMenu.open();
@@ -2224,6 +2225,143 @@ function testSuperAction() {
         env.Main.overview.hideCalls === 1);
 }
 
+// Which tray press Scale takes, and what reaches the app once Scale's grab is released.
+function testTrayClickSteps() {
+    const env = setUp();
+    const { isTrayPressToTake, planDelivery } = env.require('./trayClicks');
+    const press = changes => ({ onTrayIcon: true, scaleOnlyModal: true, isSecondary: false, ctrlHeld: false, ...changes });
+
+    check('tray: a left, middle or right press on an icon in Scale is taken',
+        isTrayPressToTake(press()) && isTrayPressToTake(press({ isSecondary: true })));
+    check('tray: Ctrl+right click is left to the applet\'s context menu',
+        !isTrayPressToTake(press({ isSecondary: true, ctrlHeld: true })) && isTrayPressToTake(press({ ctrlHeld: true })));
+    check('tray: not on an icon, or a menu or dialog above Scale: not taken',
+        !isTrayPressToTake(press({ onTrayIcon: false })) && !isTrayPressToTake(press({ scaleOnlyModal: false })));
+
+    const plan = changes => planDelivery({ isIconShown: true, isScaleVisible: false, released: false, ...changes });
+    check('tray: released already: press then release', JSON.stringify(plan({ released: true })) ===
+        JSON.stringify({ press: true, release: true, swallowRelease: false }));
+    check('tray: still held: the press only, the release goes to the icon itself',
+        JSON.stringify(plan()) === JSON.stringify({ press: true, release: false, swallowRelease: false }));
+    check('tray: icon removed or Scale open again: nothing sent, a release still to come is swallowed',
+        JSON.stringify(plan({ isIconShown: false })) === JSON.stringify({ press: false, release: false, swallowRelease: true }) &&
+        JSON.stringify(plan({ isScaleVisible: true, released: true })) === JSON.stringify({ press: false, release: false, swallowRelease: false }));
+}
+
+// A tray applet with one icon inside @panel's actor. The icon's proxy records its D-Bus calls.
+function fakeTrayApplet(env, panel) {
+    const actor = new FakeActor({ x: 1500, width: 200, height: 40 });
+    panel.actor.add_actor(actor);
+    const calls = [];
+    const icon = {
+        name: 'dropbox',
+        actor: new FakeActor({ x: 1500, width: 24, height: 40 }),
+        getEventPositionInfo: () => [1500, 40, 'top'],
+        proxy: {
+            call_button_press: (x, y, button, time) => calls.push(`press ${button} ${x},${y} t${time}`),
+            call_button_release: (x, y, button, time) => calls.push(`release ${button} ${x},${y} t${time}`),
+        },
+    };
+    actor.add_actor(icon.actor);
+    const applet = { actor, statusIcons: { dropbox: icon } };
+    env.Main.AppletManager.instances['xapp-status@cinnamon.org'] = [applet];
+    return { applet, icon, calls };
+}
+
+function trayButtonEvent(env, type, source, button, state = 0) {
+    return { type: () => env.Clutter.EventType[type], get_source: () => source, get_button: () => button,
+        get_state: () => state };
+}
+
+// Follow-up 2026-12-03, "ce bloc n'autorise pas le right click": a tray click in Scale
+// closes Scale, then reaches the app once Scale's grab is released, in order.
+function testTrayClicks() {
+    const env = setUp();
+    const extension = env.loadExtension();
+    global.display = { get_current_time_roundtrip: () => 77 };
+    const panel = fakePanel(TOP_PANEL);
+    env.Main.panelManager.panels = [panel];
+    const { applet, icon, calls } = fakeTrayApplet(env, panel);
+    const stageHandlers = () => global.stage._handlers.size;
+    const overviewHandlers = () => env.Main.overview._handlers.size;
+    const runIdles = () => [...env.timers.values()].filter(timer => timer.delay === 'idle').forEach(timer => timer.callback());
+    const stage = (type, button, source = icon.actor, state = 0) =>
+        global.stage.emit('captured-event', trayButtonEvent(env, type, source, button, state));
+    const ctrl = env.Clutter.ModifierType.CONTROL_MASK;
+    const reopen = () => {
+        openScale(env);
+        env.Main.modalCount = 1;
+    };
+
+    check('tray: outside Scale the press goes on to the icon', stage('BUTTON_PRESS', BUTTON.SECONDARY) === false);
+    extension.enable();
+    const stageBefore = stageHandlers();
+    const overviewBefore = overviewHandlers();
+    check('tray: enabled with Scale closed, nothing more on the stage', stage('BUTTON_PRESS', BUTTON.SECONDARY) === false);
+
+    reopen();
+    check('tray: right press in Scale is taken and closes Scale, nothing sent yet',
+        stage('BUTTON_PRESS', BUTTON.SECONDARY) === true && env.Main.overview.hideCalls === 1 && calls.length === 0);
+    check('tray: its release while Scale closes is held', stage('BUTTON_RELEASE', BUTTON.SECONDARY) === true && calls.length === 0);
+    closeScale(env);
+    check('tray: not sent inside \'hidden\', Scale still holds its grab there', calls.length === 0);
+    runIdles();
+    check('tray: in the idle after \'hidden\': press then release, at the icon\'s place, server time now',
+        calls.join() === 'press 3 1500,40 t77,release 3 1500,40 t77');
+    check('tray: nothing left on the stage or the overview once Scale is closed and the click sent',
+        stageHandlers() === stageBefore && overviewHandlers() === overviewBefore && env.timers.size === 0);
+    check('tray: a later release goes on as stock', stage('BUTTON_RELEASE', BUTTON.SECONDARY) === false);
+
+    calls.length = 0;
+    reopen();
+    stage('BUTTON_PRESS', BUTTON.PRIMARY);
+    closeScale(env);
+    runIdles();
+    check('tray: left button still held when the grab goes: the press only', calls.join() === 'press 1 1500,40 t77');
+    check('tray: its release then reaches the icon\'s own handler, after the press',
+        stage('BUTTON_RELEASE', BUTTON.PRIMARY) === false && stageHandlers() === stageBefore);
+
+    calls.length = 0;
+    reopen();
+    stage('BUTTON_PRESS', BUTTON.MIDDLE);
+    check('tray: a release of another button is not held', stage('BUTTON_RELEASE', BUTTON.PRIMARY) === false);
+    closeScale(env);
+    reopen();
+    runIdles();
+    check('tray: Scale open again before the grab went: nothing sent', calls.length === 0);
+    check('tray: the release still to come is swallowed, the app never gets it alone',
+        stage('BUTTON_RELEASE', BUTTON.MIDDLE) === true && calls.length === 0);
+    check('tray: then everything is stock again', stage('BUTTON_RELEASE', BUTTON.MIDDLE) === false);
+
+    stage('BUTTON_PRESS', BUTTON.SECONDARY);
+    stage('BUTTON_RELEASE', BUTTON.SECONDARY);
+    delete applet.statusIcons.dropbox;
+    closeScale(env);
+    runIdles();
+    check('tray: icon removed before delivery: nothing sent, nothing left connected',
+        calls.length === 0 && stageHandlers() === stageBefore && overviewHandlers() === overviewBefore);
+    applet.statusIcons.dropbox = icon;
+
+    reopen();
+    check('tray: Ctrl+right click goes on to the applet\'s context menu',
+        stage('BUTTON_PRESS', BUTTON.SECONDARY, icon.actor, ctrl) === false && env.Main.overview.visible);
+    check('tray: a press elsewhere on the panel goes on', stage('BUTTON_PRESS', BUTTON.PRIMARY, panel.actor) === false);
+    env.Main.modalCount = 2;
+    check('tray: with a menu above Scale the press goes on (it closes that menu)',
+        stage('BUTTON_PRESS', BUTTON.PRIMARY) === false);
+    env.Main.modalCount = 1;
+    check('tray: a scroll on the icon goes on', global.stage.emit('captured-event',
+        { type: () => env.Clutter.EventType.SCROLL, get_source: () => icon.actor }) === false);
+
+    stage('BUTTON_PRESS', BUTTON.PRIMARY);
+    extension.disable();
+    check('tray: disable() with a click pending drops it: nothing left connected or scheduled',
+        global.stage._handlers.size === 0 && env.timers.size === 0);
+    closeScale(env);
+    runIdles();
+    check('tray: and nothing is sent', calls.length === 0);
+}
+
 testPanelChoice();
 testPanelKept();
 testPanelKeptFailure();
@@ -2253,6 +2391,8 @@ testPanelMenus();
 testPanelMenuEscape();
 testPanelScroll();
 testSuperAction();
+testTrayClickSteps();
+testTrayClicks();
 
 if (failures > 0) {
     print(`${failures} failure(s)`);

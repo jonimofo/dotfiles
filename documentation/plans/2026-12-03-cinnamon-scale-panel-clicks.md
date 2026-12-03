@@ -149,5 +149,55 @@ for every panel menu, with two changes:
 - Right click menu: its own `PopupMenuManager` grab; Super and Escape as for any panel
   menu. Its entries (close, move to a workspace) keep Scale open.
 - Tray (`xapp-status`): the click goes to the app over D-Bus; the app draws its own menu
-  or window. Scale holds the pointer and keyboard grab meanwhile: whether that menu shows
-  and takes input is for the live check.
+  or window. Scale holds the pointer and keyboard grab meanwhile, so that menu cannot take
+  its own grab: confirmed live, the right click did nothing (round three below).
+
+## Follow-up, 2026-12-03: tray icons take every click
+
+User, after the live checks of round two: "ok mais ce bloc n'autorise pas le right click",
+pointing at the tray (`xapp-status@cinnamon.org`).
+
+### Cause (Cinnamon 6.4's sources)
+
+- `xapp-status@cinnamon.org/applet.js:333-355`: `onButtonPressEvent` and
+  `onButtonReleaseEvent` send the click over D-Bus (`proxy.call_button_press`,
+  `call_button_release`) at `getEventPositionInfo(actor)`; the app draws its own menu.
+  Ctrl+right click is left to the panel (`EVENT_PROPAGATE`).
+- `overview.js:234` `pushModal` holds Scale's grab while it is open; the menu of another
+  process cannot take its grab, so it does not show or take input.
+- The grab goes in `_hideDone` (`overview.js:443`): `hidden` is emitted (`:465`), then
+  `_syncInputMode()` (`:470`) calls `popModal` (`:386`/`:392`). Until the animation ends,
+  `_syncInputMode` does nothing (`animationInProgress`).
+
+### Behaviour
+
+| Gesture on a tray icon, with Scale open | Result |
+|---|---|
+| Left, middle or right click | Scale closes, then the app gets the click: its menu or window opens on the desktop |
+| Ctrl+right click | The applet's own context menu above Scale, as outside Scale |
+| Wheel | Unchanged, goes to the app |
+| Click with a menu of the panel open | As before: the click only closes that menu |
+
+Outside Scale nothing changes.
+
+### How it is built
+
+- `trayClicks.js`, `TrayClicks`: a `captured-event` handler on the stage, created with the
+  kept panel and removed with it, takes a press on an icon of the kept panel's tray
+  applet when Scale is the only grab, and calls `Main.overview.hide()`.
+- `PendingClick` holds that click: a release of the same button before delivery is held,
+  and the click is sent in the idle after `hidden`, once `popModal` has run, through the
+  icon's own `getEventPositionInfo` and `proxy`, press then release. A release still to
+  come reaches the icon's own handler, after the press. The time sent is the server's
+  time at delivery (`global.display.get_current_time_roundtrip()`): X refuses a grab older
+  than Scale's ungrab.
+- Nothing is sent when the icon left the applet's `statusIcons` meanwhile or Scale is open
+  again; a release still to come is then swallowed, so the app never gets it alone.
+  `disable()` drops a pending click.
+
+### To prove on the live desktop (user)
+
+1. Right click on a tray icon in Scale: Scale closes, the app's menu opens and takes clicks.
+2. Left click on a tray icon in Scale: the app's window or menu opens.
+3. Ctrl+right click: the applet's context menu above Scale.
+4. Outside Scale the tray behaves as before.

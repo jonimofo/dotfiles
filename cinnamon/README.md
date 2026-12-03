@@ -82,6 +82,10 @@ every other screen has its own strip at its very top.
 - A click on a window of the window list, or on one of its previews, closes Scale on that
   window (`Main.activateWindow`). A click on the focused window's button minimises it,
   as outside Scale, and Scale stays.
+- A click on a tray icon (Dropbox, Telegram, ...), any button, closes Scale, then reaches
+  the app once Scale has released its grab: the app's menu or window opens on the desktop.
+  Ctrl+right click opens the applet's own menu above Scale, as outside Scale; the wheel
+  over an icon is unchanged.
 - Without a top panel on the primary screen (panel at the bottom, on another screen, or set
   to autohide), the panel clock is copied, centred in a band at the top. Without a running
   calendar applet either, nothing is shown above the search field.
@@ -291,6 +295,8 @@ Private fields and methods read, called or written:
 | `global` | `menuStack` (open `PopupMenu`s, in opening order), each menu's `getPanel()` and `sourceActor` | the open menu of the kept panel, for Super and Escape |
 | `Main.AppletManager` | `getRunningInstancesForUuid('calendar@bgi')`, then `('calendar@cinnamon.org')`, the applet's `actor` | the clock of the fallback band |
 | grouped window list applet | `settings` (its `AppletSettings`), key `pinned-apps` | the pinned apps of the dock |
+| `Main.AppletManager` | `getRunningInstancesForUuid('xapp-status@cinnamon.org')`, the applet's `actor` and `statusIcons` (its `XAppStatusIcon`s by app), each icon's `actor`, `name`, `getEventPositionInfo(actor)` and `proxy` (`call_button_press`, `call_button_release`) | a tray click in Scale sent to the app after Scale closes, as the icon's own handlers send it |
+| `Main.overview` | `_hideDone` order: `hidden` emitted, then `_syncInputMode()` pops the grab | a tray click is sent in the idle after `hidden`, once the grab is gone |
 | `Main.AppletManager` | `getRunningInstancesForUuid('menu@cinnamon.org')`, the applet's `actor` and `menu` (`actor`, `open-state-changed`) | an app started from the Menu applet closes Scale |
 | `PopupMenu.PopupMenu` | `_calculatePosition` (overridden in a subclass), `sideFlipped` (written) | the dock menu above its icon; the stock placement for a menu attached below puts it at the monitor's bottom edge, over the dock |
 
@@ -667,7 +673,7 @@ scripts/cinnamon-extension-check.sh     # syntax, metadata.json, settings-schema
 scripts/cinnamon-applet-test.sh         # applet.sh, against stub gsettings and gdbus
 scripts/cinnamon-extension-test.sh      # extension.sh, against the same stubs
 scripts/cinnamon-hot-corner-test.sh     # scale-wheel-switch hot corners over fullscreen windows, on fakes
-scripts/cinnamon-scale-test.sh          # scale-wheel-switch search, clicks, drop highlights, dock sizes, dock menu, kept panel and its menus, thumbnail click, workspace reorder, on fakes
+scripts/cinnamon-scale-test.sh          # scale-wheel-switch search, clicks, drop highlights, dock sizes, dock menu, kept panel and its menus, tray clicks, thumbnail click, workspace reorder, on fakes
 scripts/cinnamon-quick-settings-test.sh # applet logic, no real setting or device touched
 scripts/cinnamon-calendar-test.sh       # calendar@bgi texts, time zones, tick clock, day marker, stylesheet rules
 ```

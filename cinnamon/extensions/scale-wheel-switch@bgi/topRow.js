@@ -3,6 +3,7 @@ const St = imports.gi.St;
 const Main = imports.ui.main;
 const UiHelpers = require('./uiHelpers');
 const PanelMenus = require('./panelMenus');
+const TrayClicks = require('./trayClicks');
 
 // Panel clocks the fallback band shows, first found first used.
 const PANEL_CLOCK_UUIDS = ['calendar@bgi', 'calendar@cinnamon.org'];
@@ -98,6 +99,7 @@ var PanelSpace = class PanelSpace {
     constructor(monitor, topPanel) {
         this._panel = topPanel.panel;
         this._menus = null;
+        this._trayClicks = null;
         this._isPanelEnabled = false;
         this.actor = new St.Widget({ reactive: true, x: monitor.x, y: monitor.y, width: monitor.width });
         this.actor.set_height(topPanel.box.y + topPanel.box.height - monitor.y);
@@ -109,6 +111,7 @@ var PanelSpace = class PanelSpace {
     _show() {
         Main.overview._group.insert_child_below(this.actor, Main.overview._coverPane);
         this._menus = new PanelMenus.PanelMenus(this._panel.actor);
+        this._trayClicks = new TrayClicks.TrayClicks(this._panel.actor);
         this._isPanelEnabled = true;
         this._panel.enable();
         shownSpace = this;
@@ -143,6 +146,10 @@ var PanelSpace = class PanelSpace {
         if (this._menus) {
             this._menus.destroy();
             this._menus = null;
+        }
+        if (this._trayClicks) {
+            this._trayClicks.destroy();
+            this._trayClicks = null;
         }
         if (this.actor) {
             this.actor.destroy();

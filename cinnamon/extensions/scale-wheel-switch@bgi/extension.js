@@ -10,6 +10,7 @@ const SuperKey = require('./superKey');
 const AppSearch = require('./appSearch');
 const AppDock = require('./appDock');
 const TopRow = require('./topRow');
+const TrayClicks = require('./trayClicks');
 const HotCornerFullscreen = require('./hotCornerFullscreen');
 const UiHelpers = require('./uiHelpers');
 
@@ -185,6 +186,7 @@ function disable() {
         Main.overview.disconnect(id);
     overviewSignalIds = [];
     hideHeader();
+    TrayClicks.disable();
     AppSearch.disable();
     MonitorDrop.disable();
     WindowDrag.disable();

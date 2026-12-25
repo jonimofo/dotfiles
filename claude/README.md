@@ -5,7 +5,7 @@ My Claude Code config, versioned. `install.sh` links it into `~/.claude`.
 ## What lives here
 
 - `CLAUDE.md` and `rules/`: global instructions
-- `skills/`: my skills (audit, commit, design-first, release, step-by-step)
+- `skills/`: my skills (audit, commit, design-first, live-review, release, step-by-step)
 - `templates/CLAUDE.project.md`: starting point for a project `CLAUDE.md`
 - `settings.json`: shared settings, merged into `~/.claude/settings.json`
 - `statusline-command.sh`: the status line

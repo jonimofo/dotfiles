@@ -4,7 +4,8 @@ Never write in the repo root. The project `CLAUDE.md` names its docs folder; wit
 
 | Kind | Where | Git |
 |---|---|---|
-| Scratch, intermediate outputs, test logs (`tee`), audit and smoke reports | session scratchpad, else `/tmp` | no |
+| Scratch, intermediate outputs, audit and smoke reports | session scratchpad, else `/tmp` | no |
+| Output of a run (`tee`): tests, pushes, builds, ansible, any command handed to the user | `/tmp/<project>-<tool>-<step>.txt` (`10-workflow.md`, "Run output") | no |
 | Action plan or design for a feature, with its ASCII mockups | `<project docs>/plans/YYYY-MM-DD-<topic>.md`, status line on top: `DRAFT`, `VALIDATED`, `DONE` | yes, in the feature PR |
 | Lasting decisions, specs, runbooks | `<project docs>/*.md` (ARCHITECTURE, UI, FEATURE...) | yes |
 | Screenshots, rendered mockups | `<project docs>/design/` only when the user keeps them, else scratchpad | yes if kept |

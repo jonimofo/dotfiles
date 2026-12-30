@@ -5,8 +5,9 @@ const PlayerParts = require('./playerParts');
 const ThemeColors = require('./themeColors');
 
 // What the applet shows on the panel, added to @parent (the applet's actor): the player's
-// application icon, the title in bold then the artist, and the buttons. The icon and texts are
-// one button: @onText() runs on its click.
+// application icon, the title then the artist as one text with one width limit (a long title
+// pushes the artist out), and the buttons. The icon and text are one button: @onText() runs on
+// its click.
 class PanelView {
     constructor(parent, onButton, onText) {
         // Never shown: it only carries the theme's slider colours.
@@ -15,11 +16,9 @@ class PanelView {
 
         const content = new St.BoxLayout();
         this._icon = PlayerParts.appIcon('now-playing-app-icon');
-        this._title = PlayerParts.plainLabel('now-playing-title now-playing-panel-title');
-        this._artist = PlayerParts.plainLabel('now-playing-panel-artist');
+        this._label = PlayerParts.plainLabel('now-playing-title now-playing-panel-label');
         content.add_child(this._icon);
-        content.add_child(this._title);
-        content.add_child(this._artist);
+        content.add_child(this._label);
         this._text = new St.Button({ child: content, style_class: 'now-playing-text' });
         this._text.connect('clicked', () => onText());
         parent.add_child(this._text);
@@ -35,10 +34,9 @@ class PanelView {
     // @block: one of MediaModel.visibleBlocks(). Without a title the player name shows alone.
     update(block, desktopEntry) {
         PlayerParts.setAppIcon(this._icon, desktopEntry);
-        this._title.text = block.text.title || block.name;
-        const artist = block.text.title ? block.text.artist : '';
-        this._artist.text = artist ? `${Constants.TEXT_SEPARATOR}${artist}` : '';
-        this._artist.visible = artist !== '';
+        this._label.text = block.text.title
+            ? [block.text.title, block.text.artist].filter(text => text).join(Constants.TEXT_SEPARATOR)
+            : block.name;
         this._text.accessible_name = fullText(block);
         this._buttons.update(block.buttons);
     }

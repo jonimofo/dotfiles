@@ -865,8 +865,8 @@ Design record: [`documentation/plans/2026-11-16-cinnamon-calendar-applet.md`](..
 
 `applets/now-playing@bgi/` shows the current track on the panel, right of the date:
 
-- The player's application icon, the title in bold, the artist, then previous, play or
-  pause, next. A long title or artist is cut; the tooltip shows the whole text and the
+- The player's application icon, the title and the artist, then previous, play or
+  pause, next. The text is cut at 160 px (`stylesheet.css`), the artist first; the tooltip shows the whole text and the
   player name. A button the player does not offer is dimmed.
 - One player at a time: the playing one that started last, else the last one that played.
   A pause under two seconds is a track change, not a new start. No player open: nothing shows.

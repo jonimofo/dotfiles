@@ -34,6 +34,7 @@ Click on the title
 - Title and three buttons on the panel, not buttons alone.
 - The date never moves: an empty actor as wide as the applet balances the centre zone.
 - The application's icon tells the player. Its name is in the tooltip and the menu.
+- Title and artist share one limit of 160 px: 180 px plus 90 px was too long on screen.
 - A click on the title opens a menu of every player. Opening the player's window at once was
   tried live and dropped.
 - No accent bar on the panel: tried while playing only, then always, then replaced by a wider

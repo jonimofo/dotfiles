@@ -73,6 +73,21 @@ test_enable_appends_at_zone_end() {
     expect_equal "enable takes next-applet-id and stores id + 1" "$((NEXT_ID + 1))" "$(key next-applet-id)"
 }
 
+test_enable_in_a_given_zone() {
+    local output status=0
+    set_keys "$OTHERS" "$NEXT_ID"
+    output=$(run enable "$UUID" center)
+    expect_equal "enable in the centre zone, after its last applet" \
+        "enabled: $UUID as panel1:center:1:$UUID:$NEXT_ID" "$output"
+    set_keys "$OTHERS" "$NEXT_ID"
+    run enable "$UUID" middle >/dev/null || status=$?
+    expect_equal "an unknown zone is refused" 2 "$status"
+    status=0
+    run disable "$UUID" center >/dev/null || status=$?
+    expect_equal "a zone with disable is refused" 2 "$status"
+    expect_equal "a refused zone leaves the list" "$OTHERS" "$(key enabled-applets)"
+}
+
 test_enable_twice_is_unchanged() {
     local before output
     before=$(key enabled-applets)
@@ -153,6 +168,7 @@ main() {
     test_refusals_change_nothing
     test_unexpected_entry_is_refused
     test_reload_calls_cinnamon
+    test_enable_in_a_given_zone
     if [[ "$failures" -gt 0 ]]; then
         say "$failures failure(s)"
         exit 1

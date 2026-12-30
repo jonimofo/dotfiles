@@ -12,7 +12,8 @@ Every path assumes the repo is checked out at `~/Repos/dotfiles`.
 2. Quick Settings: [link and enable the applet](#quick-settings-install).
 3. Charge tile: [install the root helper and its sudoers rule](../system/battery-charge-limit/README.md#install-once-per-machine).
 4. Calendar: [link it and replace the stock applet](#calendar-install).
-5. Keyboard shortcuts: [load them](#custom-shortcuts) with `dconf load`.
+5. Now Playing: [link and enable the applet](#now-playing-install), after the calendar.
+6. Keyboard shortcuts: [load them](#custom-shortcuts) with `dconf load`.
 
 In System Settings, the applets and the extension are listed as `bgi: <name>`: type `bgi`
 in the search box of Applets or Extensions to find them.
@@ -27,8 +28,11 @@ in the search box of Applets or Extensions to find them.
   Tested on Cinnamon 6.4 (X11). See [Quick Settings](#quick-settings-what-it-does) below.
 - `applets/calendar@bgi/`: the stock calendar applet with a second time zone and larger text.
   Tested on Cinnamon 6.4 (X11). See [Calendar](#calendar-what-it-does) below.
+- `applets/now-playing@bgi/`: the current track on the panel, next to the date, with its
+  buttons. Tested on Cinnamon 6.4 (X11). See [Now Playing](#now-playing-what-it-does) below.
 - `applet.sh`: enable, disable or reload one applet, keeping the other panel entries.
-  Enable adds it at the right end of panel1's right zone.
+  Enable adds it at the right end of panel1's right zone, or of the zone given after the
+  uuid (`left`, `center`, `right`).
 - `THEME.md`: the Dracula desktop theme (GTK, panel, icons, cursors, GTK4 override, system
   title bar rule, Firefox address bar colours), install and undo.
 - `theme/`: `userChrome.css` and `install.sh` for the Firefox address bar colours and the
@@ -675,7 +679,8 @@ scripts/cinnamon-hot-corner-test.sh     # scale-wheel-switch hot corners over fu
 scripts/cinnamon-scale-test.sh          # scale-wheel-switch search, clicks, drop highlights, dock sizes, dock menu, kept panel and its menus, tray clicks, thumbnail click, workspace reorder, on fakes
 scripts/cinnamon-quick-settings-test.sh # applet logic, no real setting or device touched
 scripts/cinnamon-calendar-test.sh       # calendar@bgi texts, time zones, tick clock, day marker, stylesheet rules
-scripts/cinnamon-applet-copies-test.sh  # files copied into several applets (overviewExit.js) stay identical
+scripts/cinnamon-now-playing-test.sh    # now-playing@bgi player choice, texts, centred date, shared constants, on fakes
+scripts/cinnamon-applet-copies-test.sh  # files copied into several applets (overviewExit.js, the media modules) stay identical
 ```
 
 Prerequisites: `node` and `jq` for the check, `gjs` with the libnm and Cvc typelibs for the
@@ -855,3 +860,58 @@ rm ~/.local/share/cinnamon/applets/calendar@bgi
   [Reload after an edit](#reload-after-an-edit)).
 
 Design record: [`documentation/plans/2026-11-16-cinnamon-calendar-applet.md`](../documentation/plans/2026-11-16-cinnamon-calendar-applet.md).
+
+## Now Playing: what it does
+
+`applets/now-playing@bgi/` shows the current track on the panel, right of the date:
+
+- The player's application icon, the title in bold, the artist, then previous, play or
+  pause, next. A long title or artist is cut; the tooltip shows the whole text and the
+  player name. A button the player does not offer is dimmed.
+- One player at a time: the playing one that started last, else the last one that played.
+  No player open: nothing shows.
+- A click on the icon or the text opens a menu with every open player, each with its icon,
+  title, artist, player name and buttons. A violet bar (the theme's accent) marks the ones
+  that play. A click on a player's text there closes the menu and brings its window to the
+  front, as Quick Settings does.
+- In the panel's centre zone the date stays in the middle of the screen: an empty space as
+  wide as the applet stands on the date's left.
+
+The players are followed with the modules of Quick Settings, copied because an applet cannot
+require from another applet's folder: change them in both
+(`scripts/cinnamon-applet-copies-test.sh` compares them). Each applet keeps its own
+`constants.js`. What Quick Settings says about players also holds here: see the media items of
+its [known limitations](#quick-settings-known-limitations).
+
+## Now Playing: install
+
+The link must point to the main checkout, not to a git worktree.
+
+```bash
+ln -s ~/Repos/dotfiles/cinnamon/applets/now-playing@bgi \
+  ~/.local/share/cinnamon/applets/now-playing@bgi
+~/Repos/dotfiles/cinnamon/applet.sh enable now-playing@bgi center
+```
+
+It lands after the last applet of the centre zone, so enable it after the calendar.
+
+Quick Settings then shows the same players twice: right-click its button > Configure... >
+Tiles, and untick Media controls.
+
+Uninstall, then tick Media controls again:
+
+```bash
+~/Repos/dotfiles/cinnamon/applet.sh disable now-playing@bgi
+rm ~/.local/share/cinnamon/applets/now-playing@bgi
+```
+
+## Now Playing: known limitations
+
+- The date leaves the middle when the panel has no room left for the empty space, with many
+  window icons on the left for example.
+- The date is balanced only with the applet at the right end of the centre zone.
+- The buttons move when the title's length changes.
+- Horizontal panels only.
+- A change in `stylesheet.css` shows after the next login.
+
+Design record: [`documentation/plans/2026-12-30-cinnamon-now-playing-applet.md`](../documentation/plans/2026-12-30-cinnamon-now-playing-applet.md).

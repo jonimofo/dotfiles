@@ -1,0 +1,77 @@
+/* Now Playing. The left padding is the gap between the date and the player. */
+
+/* The parts react to the pointer one by one, not the applet as a whole. */
+.applet-box.now-playing,
+.applet-box.now-playing:hover {
+    padding: 0 3px 0 24px;
+    background-color: transparent;
+}
+
+/* In the menu, on the players that play. The colour is a fallback: the real one is the
+   theme's slider accent. */
+.now-playing-bar {
+    width: 3px;
+    margin: 7px 3px 7px 8px;
+    border-radius: 2px;
+}
+
+.now-playing-bar-on {
+    background-color: rgb(120, 174, 237);
+}
+
+.now-playing-text {
+    padding: 0 6px;
+    border-radius: 6px;
+}
+
+.now-playing-app-icon {
+    icon-size: 18px;
+    margin-right: 6px;
+}
+
+.now-playing-title {
+    font-weight: bold;
+}
+
+/* Both widths together leave the date its middle place next to a usual set of panel icons. */
+.now-playing-panel-title {
+    max-width: 180px;
+}
+
+.now-playing-panel-artist {
+    max-width: 90px;
+}
+
+.now-playing-button {
+    padding: 0 7px;
+    border-radius: 6px;
+}
+
+.now-playing-icon {
+    icon-size: 16px;
+}
+
+.now-playing-text:hover,
+.now-playing-button:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+/* The menu: one row per player */
+
+.now-playing-menu {
+    padding: 8px;
+    spacing: 4px;
+    width: 420px;
+}
+
+.now-playing-row-text {
+    padding: 6px;
+}
+
+.now-playing-row-content {
+    spacing: 10px;
+}
+
+.now-playing-row-app-icon {
+    icon-size: 28px;
+}

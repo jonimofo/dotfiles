@@ -1,0 +1,10 @@
+{
+    "uuid": "now-playing@bgi",
+    "name": "bgi: Now Playing",
+    "description": "The current track on the panel, with previous, play or pause, and next.",
+    "icon": "multimedia-player",
+    "max-instances": 1,
+    "cinnamon-version": ["6.4"],
+    "version": "0.1.0",
+    "url": "https://github.com/jonimofo/dotfiles"
+}

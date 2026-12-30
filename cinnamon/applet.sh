@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Enable, disable or reload one Cinnamon applet without touching the other panel entries.
-# Enable adds it at the right end of panel1's right zone.
-# Usage: applet.sh enable|disable|reload <uuid>
+# Enable adds it at the right end of one of panel1's zones: the right one, unless given.
+# Usage: applet.sh enable <uuid> [left|center|right]
+#        applet.sh disable|reload <uuid>
 set -euo pipefail
 
 # shellcheck source=cinnamon/xlet-common.sh
@@ -11,7 +12,7 @@ readonly SCHEMA="org.cinnamon"
 readonly KEY="enabled-applets"
 readonly NEXT_ID_KEY="next-applet-id"
 readonly PANEL="panel1"
-readonly ZONE="right"
+readonly DEFAULT_ZONE="right"
 # Where Cinnamon looks for applets, user folder first.
 readonly APPLET_DIRS=(
     "${XDG_DATA_HOME:-$HOME/.local/share}/cinnamon/applets"
@@ -19,7 +20,8 @@ readonly APPLET_DIRS=(
 )
 
 usage() {
-    say "Usage: $(basename "$0") enable|disable|reload <uuid>" >&2
+    say "Usage: $(basename "$0") enable <uuid> [left|center|right]" >&2
+    say "       $(basename "$0") disable|reload <uuid>" >&2
     exit 2
 }
 
@@ -66,7 +68,7 @@ next_order_in_zone() {
     local entry panel zone order highest=-1
     while IFS= read -r entry; do
         IFS=: read -r panel zone order _ <<<"$entry"
-        if [[ "$panel" == "$PANEL" && "$zone" == "$ZONE" && "$order" =~ ^[0-9]+$ ]]; then
+        if [[ "$panel" == "$PANEL" && "$zone" == "$target_zone" && "$order" =~ ^[0-9]+$ ]]; then
             if (( order > highest )); then
                 highest=$order
             fi
@@ -91,7 +93,7 @@ enable_applet() {
         fail "$NEXT_ID_KEY is not a number: $instance_id"
     fi
     order=$(next_order_in_zone)
-    entry="$PANEL:$ZONE:$order:$uuid:$instance_id"
+    entry="$PANEL:$target_zone:$order:$uuid:$instance_id"
     current=$(gsettings get "$SCHEMA" "$KEY")
     gsettings set "$SCHEMA" "$NEXT_ID_KEY" "$((instance_id + 1))"
     if [[ "$current" == "$EMPTY_LIST" || "$current" == "[]" ]]; then
@@ -134,11 +136,19 @@ reload_applet() {
     say "reloaded: $uuid"
 }
 
-if [[ $# -ne 2 ]]; then
+if [[ $# -lt 2 || $# -gt 3 ]]; then
     usage
 fi
 action="$1"
 uuid="$2"
+if [[ $# -eq 3 && "$action" != "enable" ]]; then
+    usage
+fi
+target_zone="${3:-$DEFAULT_ZONE}"
+case "$target_zone" in
+    left | center | right) ;;
+    *) usage ;;
+esac
 require_valid_uuid applet
 require_parseable_list
 

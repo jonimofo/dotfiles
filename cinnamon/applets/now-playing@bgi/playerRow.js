@@ -11,7 +11,7 @@ class PlayerRow {
     constructor(onButton, onFocus, iconOf) {
         this._iconOf = iconOf;
         this._accent = null;
-        this.actor = new St.BoxLayout({ style_class: 'now-playing-row' });
+        this.actor = new St.BoxLayout();
         this._bar = new St.Widget({ style_class: 'now-playing-bar' });
         this.actor.add_child(this._bar);
 

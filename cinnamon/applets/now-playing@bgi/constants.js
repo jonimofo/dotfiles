@@ -7,6 +7,9 @@ const LOG_PREFIX = 'now-playing@bgi';
 // The panel zone whose middle the date keeps (see CentreBalance).
 const CENTRE_ZONE = 'center';
 
+// A pause shorter than this is a player changing track (see PlayerChoice).
+const TRACK_CHANGE_PAUSE_MS = 2000;
+
 // For a player whose application is not known.
 const FALLBACK_PLAYER_ICON = 'multimedia-player';
 

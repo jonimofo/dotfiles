@@ -52,7 +52,8 @@ function block(busName, playing, title = 'Track') {
 }
 
 function testPlayerChoice() {
-    const choice = new PlayerChoice.PlayerChoice();
+    let time = 0;
+    const choice = new PlayerChoice.PlayerChoice(() => time);
     const shown = (...blocks) => {
         const chosen = choice.choose(blocks);
         return chosen && chosen.busName;
@@ -65,10 +66,28 @@ function testPlayerChoice() {
     checkEqual('a player that keeps playing keeps the panel', shown(block('a', true), block('b', true)), 'b');
     checkEqual('it pauses: the other playing one', shown(block('a', true), block('b', false)), 'a');
     checkEqual('all paused: the last one that started', shown(block('a', false), block('b', false)), 'b');
+    time += Constants.TRACK_CHANGE_PAUSE_MS;
     checkEqual('it starts again', shown(block('a', true), block('b', false)), 'a');
     checkEqual('it closes: the other one', shown(block('b', false)), 'b');
     checkEqual('the last one closes', shown(), null);
     checkEqual('a player that comes back paused is not remembered', shown(block('a', false), block('c', false)), 'a');
+}
+
+function testTrackChange() {
+    let time = 0;
+    const choice = new PlayerChoice.PlayerChoice(() => time);
+    const shown = (...blocks) => choice.choose(blocks).busName;
+    shown(block('a', true), block('b', false));
+    checkEqual('b starts last', shown(block('a', true), block('b', true)), 'b');
+    shown(block('a', false), block('b', true));
+    time += Constants.TRACK_CHANGE_PAUSE_MS - 1;
+    checkEqual('a changes track: b keeps the panel', shown(block('a', true), block('b', true)), 'b');
+    shown(block('a', true), block('b', false));
+    time += 1;
+    checkEqual('b changes track: b comes back', shown(block('a', true), block('b', true)), 'b');
+    shown(block('a', false), block('b', true));
+    time += Constants.TRACK_CHANGE_PAUSE_MS;
+    checkEqual('a starts again after a real pause: a', shown(block('a', true), block('b', true)), 'a');
 }
 
 function testTexts() {
@@ -131,6 +150,7 @@ function testSharedConstants() {
 }
 
 testPlayerChoice();
+testTrackChange();
 testTexts();
 testCentreBalance();
 testSharedConstants();

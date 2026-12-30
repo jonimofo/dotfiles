@@ -869,7 +869,7 @@ Design record: [`documentation/plans/2026-11-16-cinnamon-calendar-applet.md`](..
   pause, next. A long title or artist is cut; the tooltip shows the whole text and the
   player name. A button the player does not offer is dimmed.
 - One player at a time: the playing one that started last, else the last one that played.
-  No player open: nothing shows.
+  A pause under two seconds is a track change, not a new start. No player open: nothing shows.
 - A click on the icon or the text opens a menu with every open player, each with its icon,
   title, artist, player name and buttons. A violet bar (the theme's accent) marks the ones
   that play. A click on a player's text there closes the menu and brings its window to the
